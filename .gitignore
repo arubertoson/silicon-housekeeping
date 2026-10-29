@@ -29,6 +29,7 @@ git/
 tmux-subagents/
 models-store.json
 modes.json
+!config/modes.json
 
 .workspaces/
 

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "currentMode": "default",
+  "modes": {
+    "default": {
+      "provider": "openai-codex",
+      "modelId": "gpt-6.1-sol",
+      "thinkingLevel": "medium"
+    },
+    "opus": {
+      "provider": "claude-code",
+      "modelId": "claude-opus-5-5",
+      "thinkingLevel": "medium"
+    }
+  }
+}

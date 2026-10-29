@@ -18,11 +18,3 @@ This repository is the canonical home for configuration and tools I author or ac
 - `projects/pi-mono/.pi/` holds Pi-mono-specific project configuration; it is not linked into the global agent directory by default. External skills remain outside this tree.
 
 Preserve provenance and project scope when organizing assets. Do not silently turn project-local configuration into global configuration.
-
-## Personal Agent Instructions
-
-- Keep answers concise and technical; avoid filler.
-- Answer questions before starting implementation.
-- When responding to feedback or an analysis, explicitly say whether you agree or disagree.
-- Follow each repository's `AGENTS.md` and documented commands.
-- don't write to `README.md`, `CHANGELOG.md` or other doc files without specific instructions.
