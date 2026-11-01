@@ -1,8 +1,3 @@
----
-name: python-styleguide
-description: Python design and implementation conventions. Use when writing or modifying Python source code.
----
-
 # Python Style Guide
 
 Prefer idiomatic, explicit Python with descriptive types and data structures.

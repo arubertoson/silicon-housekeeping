@@ -1,5 +1,5 @@
 ---
-name: lua-styleguide
+name: lua
 description: Use when writing, reviewing, debugging, or migrating Lua code. Follow Lua style and module-layout guidance, and verify compatibility with the project's Lua runtime and host APIs.
 ---
 

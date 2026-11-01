@@ -1,5 +1,5 @@
 ---
-name: zig-styleguide
+name: zig
 description: Use when writing, reviewing, debugging, or migrating Zig code. Follow Zig style guidance and verify standard-library APIs against the compiler used for the task.
 ---
 
