@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "1.4.0",
+  "lastChangelogVersion": "1.10.0",
   "defaultProvider": "openai-codex",
   "defaultTools": [
     "+codemode",
@@ -13,13 +13,14 @@
     "/home/macke/dev/home/github.com/mitsuhiko/agent-stuff/extensions/answer.ts",
     "/home/macke/dev/home/github.com/mitsuhiko/agent-stuff/extensions/unified-edit.ts",
     "/home/macke/dev/home/github.com/arubertoson/silicon-housekeeping/extensions/split.ts",
+    "/home/macke/dev/home/github.com/arubertoson/silicon-housekeeping/extensions/todo-workflow.ts",
     "/home/macke/dev/home/github.com/mitsuhiko/agent-stuff/extensions/todos.ts"
   ],
   "packages": [
     "/home/macke/dev/home/github.com/arubertoson/parley.nvim",
     "npm:@ff-labs/pi-fff",
-    "git:github.com/Mathuv/pi-symbol-autocomplete@2b91b1991fecfc8dc2e2667dd74fb9a0101c2423",
-    "/home/macke/.config/agents/pi-cached-compaction"
+    "/home/macke/.config/agents/pi-cached-compaction",
+    "/home/macke/dev/library/github.com/earendil-works/pi-claude-code"
   ],
   "editorPaddingX": 3,
   "enableInstallTelemetry": false,
@@ -45,12 +46,20 @@
     "openai-codex/gpt-6-luna",
     "openai-codex/gpt-6.1-sol"
   ],
-  "showCacheMissNotices": true,
   "collapseChangelog": true,
   "fullscreenExitOutput": "resume-hint",
   "defaultThinkingLevel": "high",
   "theme": "dark",
   "markdown": {
     "mermaid": "streaming"
+  },
+  "extensionChangelogVersions": {
+    "{\"source\":\"/home/macke/.config/agents/pi-cached-compaction\",\"scope\":\"user\"}": "0.1.0"
+  },
+  "notices": {
+    "cacheMisses": true,
+    "cacheWarming": true,
+    "compactionCosts": true,
+    "reasoningDrops": true
   }
 }

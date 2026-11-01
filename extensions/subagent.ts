@@ -346,9 +346,9 @@ export async function runSubagent(options: RunSubagentOptions): Promise<SingleRe
 		settingsManager.setProjectTrusted(toolSetup.projectTrusted);
 		const resourceLoader = new DefaultResourceLoader({
 			cwd, agentDir, settingsManager,
-			// Concurrent in-process children must not rediscover parent extensions.
-			noExtensions: true,
-			additionalExtensionPaths: sources.paths,
+			// Children load the same discovered extensions as the parent (providers
+			// such as claude-code exist only as extensions); tools are narrowed by
+			// subagentToolBoundary. Source paths are not added to avoid double loading.
 			extensionFactories: [...sources.factories, subagentToolBoundary(selected)],
 			appendSystemPromptOverride: (base) => [...base, SUBAGENT_PROMPT],
 		});
