@@ -1,6 +1,6 @@
 ---
 name: testing-styleguide
-description: General testing principles and conventions. Use when writing, reviewing, or modifying tests.
+description: General testing principles and conventions. Use before adding, changing, or deciding not to add any test, including tests written as part of a feature.
 ---
 
 # Testing Style Guide
@@ -39,6 +39,21 @@ broken.
 * Do not write tests whose main purpose is increasing coverage.
 
 A few well-chosen tests are preferable to a large suite of low-value assertions.
+
+### Stay lean
+
+Default to fewer tests. Write more only when asked or when risk justifies it.
+
+* Add a test only if you can name the bug it would catch.
+* Write one test per behavior. Do not add cases that exercise the same code
+  path, and do not expand into large case tables without a reason.
+* Skip getters, wiring, type shapes, and anything the compiler or types already
+  check.
+* Do not write tests that restate the implementation.
+* Do not add tests the owner did not ask for when the change carries no
+  meaningful risk.
+* If a change adds more test code than production code, stop and cut.
+* When you add tests, say in one line what risk each file covers.
 
 ## Prefer Real Behavior
 
