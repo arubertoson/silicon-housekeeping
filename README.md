@@ -23,6 +23,29 @@ in `~/.config/agents/`. Borrowing a broom doesn't make it mine; see
 - Root-level `settings.json` and `keybindings.json` — Pi runtime configuration. This repository can be linked directly to `~/.pi/agent`; do not commit credentials, sessions, trust state, logs, package caches, or installed dependencies.
 - `projects/pi-mono/.pi/` — Pi-mono-specific project resources, kept separate from global user configuration.
 
+## Pi conversations in Rex
+
+Run `/reload` in interactive Pi on WSL. `/open` lets you pick a conversation
+with ↑/↓ and a split or tab with ←/→. Enter opens it; Esc cancels.
+
+| New pane | New tab | Conversation |
+| --- | --- | --- |
+| `/split` or Alt+O | `/tab` | Fresh, in the same checkout |
+| `/split fork` or Alt+Shift+O | `/tab fork` | Independent copy of the current branch |
+| `/split session "path"` | `/tab session "path"` | Resume a saved Pi session in place |
+
+Append a prompt after `fresh`, `fork` or the JSON-quoted session path, e.g.
+`/tab fresh Investigate the failing tests`. Rex focuses the new terminal in
+the same project session. These conversations share files, not a worktree copy.
+
+Use `/open` → **Continue completed subagent** to pick a finished task by
+status and description. This resumes its saved conversation as interactive
+Pi, with normal interactive tools, not the original delegated tool restrictions.
+It doesn't report further results to the parent. The launcher checks ownership
+markers written by the updated subagent runner. It cannot detect older runners
+or arbitrary interactive writers. Use Alt+W to find an already-open agent
+instead of opening its file twice. Check there before retrying an uncertain launch.
+
 ## Workflow
 
 `/commit [issue] [files/instructions]` is an extension, not a prompt template.

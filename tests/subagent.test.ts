@@ -11,6 +11,7 @@ import { createAssistantMessageEventStream, type AssistantMessage } from "@earen
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { stripVTControlCharacters } from "node:util";
 import { captureSubagentTools, type SubagentToolSetup } from "../support/subagent-tools.js";
+import { assertResumable } from "../support/subagent-session.js";
 
 type Settings = ReturnType<ExtensionAPI["getSettings"]>;
 
@@ -258,10 +259,15 @@ it("waits for native retries, persists the final answer, and disposes", async ()
 	};
 	const dispose = vi.spyOn(AgentSession.prototype, "dispose");
 	const updates: string[] = [];
+	let refusal: unknown;
 	try {
 		const result = await runSubagent({
 			cwd, model, thinkingLevel: "off", task: "native retry", tools: [], toolSetup: base.setup,
-			onProgress: (r) => { updates.push(...r.displayItems.filter((i) => i.type === "text").map((i) => i.text)); },
+			onProgress: (r) => {
+				try { assertResumable(r.sessionFile!, r.sessionId); }
+				catch (error) { refusal = error; }
+				updates.push(...r.displayItems.filter((i) => i.type === "text").map((i) => i.text));
+			},
 		});
 		expect(attempts).toBe(2);
 		expect(result.status).toBe("succeeded");
@@ -269,6 +275,8 @@ it("waits for native retries, persists the final answer, and disposes", async ()
 		expect(result.errorMessage).toBeUndefined();
 		expect(result.usage.output).toBeGreaterThanOrEqual(2);
 		expect(updates.some((text) => text.includes("retry 1/1"))).toBe(true);
+		expect(refusal).toMatchObject({ message: expect.stringContaining("not released") });
+		assertResumable(result.sessionFile!, result.sessionId);
 		expect(readFileSync(result.sessionFile!, "utf8")).toContain("final answer");
 		expect(dispose).toHaveBeenCalledOnce();
 	} finally {

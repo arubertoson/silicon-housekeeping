@@ -25,6 +25,7 @@ import {
 import { Container, Markdown, Spacer, Text, type Component, type MarkdownTheme } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { homedir } from "node:os";
+import { SUBAGENT_OWNER } from "../support/subagent-session.js";
 import {
 	captureSubagentTools,
 	selectSubagentTools,
@@ -354,6 +355,8 @@ export async function runSubagent(options: RunSubagentOptions): Promise<SingleRe
 		});
 		await resourceLoader.reload();
 		const sessionManager = SessionManager.create(cwd, undefined, { parentSession: options.parentSessionFile });
+		// Persist ownership with the first message, before any child can be resumed.
+		sessionManager.appendCustomEntry(SUBAGENT_OWNER, sessionManager.getSessionId());
 		const created = await createAgentSession({
 			cwd, agentDir, model, thinkingLevel: options.thinkingLevel,
 			sessionManager, settingsManager, resourceLoader,
@@ -460,6 +463,11 @@ export async function runSubagent(options: RunSubagentOptions): Promise<SingleRe
 				fail(error);
 			} finally {
 				session.dispose();
+				try {
+					session.sessionManager.appendCustomEntry(SUBAGENT_OWNER, null);
+				} catch (error) {
+					fail(error);
+				}
 			}
 		}
 		// Extension errors can also arrive while the prompt runs.

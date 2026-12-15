@@ -7,6 +7,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import splitExtension from "../extensions/split.ts";
+import { SUBAGENT_OWNER } from "../support/subagent-session.ts";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -80,15 +81,22 @@ if (args[1] === "block" && args[2] === "inspect") {
 	cleanup.push(() => session.dispose());
 	const notices: { message: string; type?: string }[] = [];
 	const errors: string[] = [];
+	const options: string[][] = [];
+	const custom = vi.fn();
+	const ui: Partial<ExtensionUIContext> = {
+		custom,
+		select: async (_title, labels) => { options.push(labels); return labels[0]; },
+		notify: (message, type) => { notices.push({ message, type }); },
+	};
 	await session.bindExtensions({
 		mode: "tui",
-		uiContext: { notify: (message, type) => { notices.push({ message, type }); } } as ExtensionUIContext,
+		uiContext: ui as ExtensionUIContext,
 		onError: (error) => errors.push(error.error),
 	});
 	const shortcut = session.extensionRunner.getShortcuts({}).get("alt+shift+o");
 	expect(shortcut).toBeDefined();
 	return {
-		root, cwd, manager, session, notices, errors,
+		root, cwd, manager, session, notices, errors, options, custom,
 		files: () => saved ? readdirSync(join(root, "sessions")).filter((name) => name.endsWith(".jsonl")) : [],
 		calls: (): string[][] => {
 			try { return readFileSync(join(root, "calls.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)); }
@@ -111,7 +119,7 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		const launch = h.calls()[1];
 		expect(launch.slice(0, launch.indexOf("--") + 2)).toEqual([
 			"--autostart=false", "split", "--block", "block:source", "--session", "session:project",
-			"--cwd", h.cwd, "--shell=none", "--json", "--", process.execPath,
+			"--cwd", h.cwd, "--shell=none", "--env", "PATH", "--json", "--", process.execPath,
 		]);
 		const forkFile = launch[launch.lastIndexOf("--session") + 1];
 		const fork = SessionManager.open(forkFile);
@@ -174,6 +182,40 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		const fork = SessionManager.open(args[args.lastIndexOf("--session") + 1]);
 		expect(fork.getBranch().some((entry) => entry.id === later)).toBe(false);
 		expect(h.manager.getLeafId()).toBe(later);
+	});
+
+	it("continues only this parent's finished subagents and blocks direct access during a run", async () => {
+		const h = await harness();
+		const child = SessionManager.create(h.cwd, h.manager.getSessionDir(), { parentSession: h.manager.getSessionFile() });
+		child.appendCustomEntry(SUBAGENT_OWNER, child.getSessionId());
+		child.appendMessage({ role: "user", content: "Review", timestamp: 1 });
+		const sessionFile = child.getSessionFile()!;
+		await h.session.prompt(`/split session ${JSON.stringify(sessionFile)}`);
+		expect(h.notices.at(-1)?.message).toContain("not released");
+		expect(h.calls()).toHaveLength(1);
+		child.appendCustomEntry(SUBAGENT_OWNER, null);
+		const result = { sessionFile, sessionId: child.getSessionId(), task: "Review", status: "succeeded" };
+		h.manager.appendMessage({
+			role: "toolResult", toolName: "subagent", toolCallId: "call", timestamp: 2, isError: false, content: [],
+			details: { results: [result, { ...result, status: "running" }, { ...result, sessionFile: h.manager.getSessionFile()! }] },
+		});
+		h.custom.mockResolvedValue({ kind: "subagent", placement: "tab" });
+		await h.session.prompt("/open");
+		expect(h.options).toEqual([["1. succeeded · Review"]]);
+		expect(h.calls().at(-1)?.[1]).toBe("run");
+		expect(h.calls().at(-1)?.slice(-2)).toEqual(["--session", sessionFile]);
+	});
+
+	it("excludes the current session from resume and cancels without launching", async () => {
+		const h = await harness();
+		await h.session.prompt("/open");
+		expect(h.calls()).toEqual([]);
+		const other = SessionManager.create(h.cwd, h.manager.getSessionDir());
+		other.appendMessage({ role: "user", content: "Other", timestamp: 1 });
+		h.custom.mockResolvedValue({ kind: "session", placement: "split" });
+		await h.session.prompt("/open");
+		expect(h.options).toEqual([["1. Other"]]);
+		expect(h.calls().at(-1)?.slice(-2)).toEqual(["--session", other.getSessionFile()]);
 	});
 
 	it("refuses outside Rex and for ephemeral sessions without creating artifacts", async () => {

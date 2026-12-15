@@ -6,6 +6,7 @@ import { truncateToWidth } from "@earendil-works/pi-tui";
 import { existsSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { SPLIT_CHANNEL, type Placement, type SplitRequest, type SplitResult } from "../support/split.ts";
+import { assertResumable, completedSubagents } from "../support/subagent-session.ts";
 
 function rexReply(stdout: string): Record<string, unknown> {
 	const reply: unknown = JSON.parse(stdout);
@@ -41,6 +42,7 @@ const choices = [
 	{ kind: "fork", label: "Fork current conversation" },
 	{ kind: "fresh", label: "Fresh conversation" },
 	{ kind: "session", label: "Resume existing conversation" },
+	{ kind: "subagent", label: "Continue completed subagent" },
 ] as const;
 
 interface Selection {
@@ -76,18 +78,14 @@ function chooseConversation(ctx: ExtensionContext): Promise<Selection | undefine
 	});
 }
 
-interface Conversation {
-	label: string;
-	file: string;
-}
-
-async function savedConversations(ctx: ExtensionContext): Promise<Conversation[]> {
+async function savedConversations(ctx: ExtensionContext) {
 	const manager = ctx.sessionManager;
 	const id = manager.getSessionId();
 	const sessions = await SessionManager.list(ctx.cwd, manager.getSessionDir() || undefined);
 	return sessions.filter((session) => session.id !== id).map((session) => ({
 		label: session.name || session.firstMessage || session.id,
 		file: session.path,
+		id: session.id,
 	}));
 }
 
@@ -98,7 +96,7 @@ export default function splitExtension(pi: ExtensionAPI): void {
 	pi.on("session_start", () => { generation++; active = true; });
 	pi.on("session_shutdown", () => { generation++; active = false; });
 
-	async function split(request: SplitRequest, ctx: ExtensionContext): Promise<SplitResult> {
+	async function split(request: SplitRequest, ctx: ExtensionContext, selectedId?: string): Promise<SplitResult> {
 		let locked = false;
 		let launchAttempted = false;
 		let childFile: string | undefined;
@@ -126,16 +124,7 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			}
 			if (kind === "session") {
 				if (!request.sessionFile) throw new Error("A prepared session file is required.");
-				const file = resolve(cwd, request.sessionFile);
-				const child = statSync(file);
-				if (!child.isFile()) throw new Error("The prepared session path is not a file.");
-				if (sourceFile && existsSync(sourceFile)) {
-					const parent = statSync(sourceFile);
-					if (child.dev === parent.dev && child.ino === parent.ino) {
-						throw new Error("Cannot open the active parent session as a child. Use /split fork.");
-					}
-				}
-				childFile = file;
+				childFile = resolve(cwd, request.sessionFile);
 			} else if (kind !== "fresh" && kind !== "fork") {
 				throw new Error("Unknown split mode.");
 			}
@@ -159,7 +148,17 @@ export default function splitExtension(pi: ExtensionAPI): void {
 				throw new Error("Cannot verify the invoking Rex block.");
 			}
 
-			if (kind === "fork") {
+			if (childFile) {
+				const child = statSync(childFile);
+				if (!child.isFile()) throw new Error("The prepared session path is not a file.");
+				if (sourceFile && existsSync(sourceFile)) {
+					const parent = statSync(sourceFile);
+					if (child.dev === parent.dev && child.ino === parent.ino) {
+						throw new Error("Cannot open the active parent session as a child. Use /split fork.");
+					}
+				}
+				assertResumable(childFile, selectedId);
+			} else if (kind === "fork") {
 				// A separate manager owns serialization; the parent manager is not
 				// branched. The captured leaf excludes later parent messages.
 				if (!sourceFile || !leaf) throw new Error("The source conversation is unavailable.");
@@ -173,7 +172,8 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			launchAttempted = true;
 			const result = await pi.exec("rex", [
 				"--autostart=false", ...(tab ? ["run"] : ["split", "--block", pane]), "--session", rexSession,
-				"--cwd", cwd, "--shell=none", "--json", "--", ...command,
+				// The WSL server need not have the invoking shell's Pi, Rex or project tools on PATH.
+				"--cwd", cwd, "--shell=none", "--env", "PATH", "--json", "--", ...command,
 			], { timeout: 30_000 });
 			// A lost reply can follow creation. Never retry or remove the fork.
 			if (result.code !== 0 || result.killed) throw new Error(result.stderr.trim() || "Rex launch failed.");
@@ -208,13 +208,14 @@ export default function splitExtension(pi: ExtensionAPI): void {
 		if (typeof receive === "function") receive(split);
 	});
 
-	async function run(request: SplitRequest, ctx: ExtensionContext): Promise<void> {
+	async function run(request: SplitRequest, ctx: ExtensionContext, selectedId?: string): Promise<void> {
 		const epoch = generation;
 		const sessionId = ctx.sessionManager.getSessionId();
-		const result = await split(request, ctx);
+		const result = await split(request, ctx, selectedId);
 		if (epoch !== generation || ctx.sessionManager.getSessionId() !== sessionId || result.status === "launched") return;
 		const label = request.kind === "fork" ? "Fork" : "Session";
-		const retained = result.sessionFile ? ` ${label} preserved at ${result.sessionFile}` : "";
+		const retained = result.sessionFile && (request.kind === "fork" || result.status === "uncertain")
+			? ` ${label} preserved at ${result.sessionFile}` : "";
 		const uncertain = result.status === "uncertain" ? " Launch outcome is uncertain. Do not retry automatically." : "";
 		ctx.ui.notify(`${result.message}${uncertain}${retained}`, result.status === "uncertain" ? "error" : "warning");
 	}
@@ -244,18 +245,23 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			const current = () => epoch === generation && active && id === ctx.sessionManager.getSessionId();
 			const choice = await chooseConversation(ctx);
 			if (!choice || !current()) return;
-			if (choice.kind !== "session") return run({ kind: choice.kind, placement: choice.placement }, ctx);
+			if (choice.kind === "fresh" || choice.kind === "fork") return run({ kind: choice.kind, placement: choice.placement }, ctx);
 
-			const conversations = await savedConversations(ctx);
+			const children = choice.kind === "subagent";
+			const conversations = await (children ? completedSubagents(ctx.sessionManager) : savedConversations(ctx));
 			if (!current()) return;
-			if (!conversations.length) return ctx.ui.notify("No other saved conversations in this project.", "info");
+			if (!conversations.length) return ctx.ui.notify(children ? "No completed subagents in this conversation." : "No other saved conversations in this project.", "info");
 			const labels = conversations.map(({ label }, i) =>
 				`${i + 1}. ${label.replace(/[\x00-\x1f\x7f-\x9f\s]+/g, " ").trim().slice(0, 120)}`);
-			const selected = await ctx.ui.select("Resume conversation", labels);
+			const selected = await ctx.ui.select(children ? "Continue completed subagent" : "Resume conversation", labels);
 			if (!selected || !current()) return;
 			const conversation = conversations[labels.indexOf(selected)];
-			if (conversation) await run({ kind: "session", sessionFile: conversation.file, placement: choice.placement }, ctx);
+			if (conversation) await run({ kind: "session", sessionFile: conversation.file, placement: choice.placement }, ctx, conversation.id);
 		},
+	});
+	pi.registerShortcut("alt+o", {
+		description: "Open a fresh Pi conversation in a new Rex pane",
+		handler: (ctx) => run({ kind: "fresh" }, ctx),
 	});
 	pi.registerShortcut("alt+shift+o", {
 		description: "Fork this conversation into a new Rex pane",
