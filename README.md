@@ -30,30 +30,34 @@ with ↑/↓ and a split or tab with ←/→. Enter opens it; Esc cancels.
 
 | New pane | New tab | Conversation |
 | --- | --- | --- |
-| `/split` or Alt+O | `/tab` | Fresh, in the same checkout |
-| `/split fork` or Alt+Shift+O | `/tab fork` | Independent copy of the current branch |
+| `/split` or Alt+O | `/tab` or Alt+T | Fresh, in the same checkout |
+| `/split fork` or Alt+Shift+O | `/tab fork` or Alt+Shift+T | Independent copy of the current branch |
 | `/split session "path"` | `/tab session "path"` | Resume a saved Pi session in place |
 
 Append a prompt after `fresh`, `fork` or the JSON-quoted session path, e.g.
 `/tab fresh Investigate the failing tests`. Rex focuses the new terminal in
 the same project session. These conversations share files, not a worktree copy.
 
-By default, splits go right when the current pane has at least 160 columns
-and at least twice as many columns as rows. Otherwise they go below. Only
-the invoking pane is split. Override with `/split right`, `/split fork below`
-or `/open` (←/→ cycles Auto, Right, Below, Tab). `left` and `above` also work
-in commands. Use `/split fork -- below is the issue` for a literal prompt
-starting with a direction.
+Splits are temporary side conversations. The first opens a right sidebar.
+Each subsequent split appends an equal row underneath, even when invoked
+from the primary pane. Rex reclaims space on close; the next split evens out
+the remaining rows. Closing the last sidebar pane restores full width.
+At capacity, close a pane or use `/tab`. No tab opens automatically.
+`/open` offers Sidebar or Tab. Explicit `right` and `below` only work when
+they match the next sidebar position. Use `/split fork -- below is the issue`
+to avoid interpreting the first prompt word as a direction.
 
-Optional `~/.pi/agent/split.json` defaults, read on each automatic split:
+Optional `~/.pi/agent/split.json` defaults:
 
 ```json
-{ "direction": "auto", "splitRight": true, "splitBelow": true, "minColumns": 80 }
+{ "sidebarWidth": 40, "maxSidebarPanes": 3 }
 ```
 
-`minColumns` is the minimum width of each half for side-by-side placement.
-Set `splitRight` or `splitBelow` to `false` to prefer left or above instead.
-Set `direction` to `right`, `left`, `below` or `above` for a fixed default.
+`sidebarWidth` is a percentage (1–99) applied when opening the first pane.
+Existing widths are preserved. `maxSidebarPanes` counts all tiled panes on the
+right, excluding the primary pane and floating layers. Splits refuse incompatible
+layouts rather than rearranging them. These options replace the earlier
+direction and minimum-width settings.
 
 Use `/open` → **Continue completed subagent** to pick a finished task by
 status and description. This resumes its saved conversation as interactive

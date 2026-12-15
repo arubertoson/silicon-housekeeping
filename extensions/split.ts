@@ -1,10 +1,11 @@
 // Workflow inspired by mitsuhiko/agent-stuff/extensions/split-fork.ts at
 // 0865c849befd2021490679f96a8dee58c84ac857. Independently maintained Rex integration;
 // Pi's SessionManager owns serialization rather than a local JSONL implementation.
-import { getAgentDir, SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
-import { existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { existsSync, statSync, unlinkSync } from "node:fs";
+import { basename, delimiter, dirname, resolve } from "node:path";
+import { planLaunch } from "../support/rex-sidebar.ts";
 import { SPLIT_CHANNEL, type Placement, type SplitDirection, type SplitRequest, type SplitResult } from "../support/split.ts";
 import { assertResumable, completedSubagents } from "../support/subagent-session.ts";
 
@@ -24,29 +25,6 @@ function invocation(): string[] {
 
 function isDirection(value: unknown): value is SplitDirection {
 	return value === "right" || value === "left" || value === "below" || value === "above";
-}
-
-function defaultDirection(): SplitDirection {
-	const file = join(getAgentDir(), "split.json");
-	let config: unknown = {};
-	if (existsSync(file)) {
-		try {
-			config = JSON.parse(readFileSync(file, "utf8"));
-		} catch (error) {
-			throw new Error(`Cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`);
-		}
-	}
-	if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error(`Expected an object in ${file}.`);
-	const { direction = "auto", splitRight = true, splitBelow = true, minColumns = 80 } = config as Record<string, unknown>;
-	if (isDirection(direction)) return direction;
-	if (direction !== "auto" || typeof splitRight !== "boolean" || typeof splitBelow !== "boolean" ||
-		typeof minColumns !== "number" || !Number.isSafeInteger(minColumns) || minColumns < 1) {
-		throw new Error(`Invalid ${file}: expected direction auto/right/left/below/above, boolean splitRight/splitBelow and positive integer minColumns.`);
-	}
-	// Pi's TTY tracks this block, not the focused tab. Cells are roughly twice as tall as wide.
-	const { columns, rows } = process.stdout;
-	if (!columns || (columns >= 2 * minColumns && (!rows || columns >= 2 * rows))) return splitRight ? "right" : "left";
-	return splitBelow ? "below" : "above";
 }
 
 function parseRequest(args: string, command: "split" | "tab"): SplitRequest {
@@ -88,7 +66,7 @@ interface Selection {
 function chooseConversation(ctx: ExtensionContext): Promise<Selection | undefined> {
 	return ctx.ui.custom<Selection | undefined>((tui, theme, keys, done) => {
 		let index = 0;
-		const placements = [["split", "Auto"], ["right", "Right"], ["below", "Below"], ["tab", "Tab"]] as const;
+		const placements = [["split", "Sidebar"], ["tab", "Tab"]] as const;
 		let column = 0;
 		return {
 			invalidate() {},
@@ -169,9 +147,7 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			locked = true;
 			const command = invocation();
 			const tab = request.placement === "tab";
-			const target = tab ? ["run"] : ["split", "--block", pane, "--split",
-				isDirection(request.placement) ? request.placement : defaultDirection()];
-			const check = await pi.exec("rex", ["--autostart=false", "block", "inspect", pane, "--json"], { timeout: 30_000 });
+			const check = await pi.exec("rex", ["--autostart=false", "window", "inspect", "--json"], { timeout: 30_000 });
 			// Context getters are live. Check generation first: old runtime getters
 			// may throw after reload. Never launch work for a replaced session.
 			if (epoch !== generation || !active || ctx.sessionManager.getSessionId() !== sessionId) {
@@ -180,10 +156,10 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			if (check.code !== 0 || check.killed) {
 				throw new Error(check.stderr.trim() || "Cannot locate the invoking Rex block.");
 			}
-			const { session_id: rexSession, block } = rexReply(check.stdout);
-			if (typeof rexSession !== "string" || !/^session:[\w-]+$/.test(rexSession) ||
-				!block || typeof block !== "object" || !("block_id" in block) || block.block_id !== pane) {
-				throw new Error("Cannot verify the invoking Rex block.");
+			const { session: rexSession, split: target, resizes } = planLaunch(rexReply(check.stdout), pane, tab);
+			if (target && isDirection(request.placement)) {
+				const next = target.direction === "horizontal" ? "right" : "below";
+				if (request.placement !== next) throw new Error(`The next sidebar pane opens ${next}. Use /split or /tab.`);
 			}
 
 			if (childFile) {
@@ -210,23 +186,41 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			// Bare --env PATH copies the Rex subprocess environment, which can include
 			// repeated shell paths. Bound nested launches while keeping lookup order.
 			const path = process.env.PATH;
-			const env = path === undefined ? [] : ["--env", `PATH=${[...new Set(path.split(delimiter))].join(delimiter)}`];
+			const searchPath = path === undefined ? undefined : [...new Set(path.split(delimiter))].join(delimiter);
+			const args = target ? ["api", "call", "session.new_split", JSON.stringify({
+				session_id: rexSession, ...target, side: "after", focus: true,
+				layout: { block: {
+					flavor: "com.superlogical.terminal.shell",
+					options: { cwd, shell: "none", command, env: searchPath === undefined ? undefined : { PATH: searchPath } },
+				} },
+			})] : [
+				"run", "--session", rexSession, "--cwd", cwd, "--shell=none",
+				...(searchPath === undefined ? [] : ["--env", `PATH=${searchPath}`]), "--json", "--", ...command,
+			];
 			launchAttempted = true;
-			const result = await pi.exec("rex", [
-				"--autostart=false", ...target, "--session", rexSession,
-				"--cwd", cwd, "--shell=none", ...env, "--json", "--", ...command,
-			], { timeout: 30_000 });
+			const result = await pi.exec("rex", ["--autostart=false", ...args], { timeout: 30_000 });
 			// A lost reply can follow creation. Never retry or remove the fork.
 			if (result.code !== 0 || result.killed) throw new Error(result.stderr.trim() || "Rex launch failed.");
 			const reply = rexReply(result.stdout);
 			const ids = reply.block_ids;
 			if (!Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== "string" || !/^block:[\w-]+$/.test(ids[0]) ||
-				ids[0] === pane || (tab ? typeof reply.window_id !== "string" : reply.anchor_id !== pane)) {
+				ids[0] === pane || (target ? reply.anchor_id !== target.anchor_id : typeof reply.window_id !== "string")) {
 				throw new Error("Could not confirm that the Rex block opened.");
+			}
+			// Creation is confirmed. A resize failure must not turn it into a failed launch.
+			let warning: string | undefined;
+			for (const resize of resizes ?? []) {
+				const resized = await pi.exec("rex", ["--autostart=false", "api", "call", "session.resize_pane",
+					JSON.stringify({ session_id: rexSession, direction: "vertical", ...resize }),
+				], { timeout: 5000 }).catch(() => undefined);
+				if (!resized || resized.code !== 0 || resized.killed) {
+					warning = "Opened the pane but could not equalize sidebar heights.";
+					break;
+				}
 			}
 			// Return the actual outcome even if ownership changed during launch.
 			// UI callers below suppress notices in a replacement parent session.
-			return { status: "launched", pane: ids[0], sessionFile: childFile };
+			return { status: "launched", pane: ids[0], sessionFile: childFile, warning };
 		} catch (error) {
 			let message = error instanceof Error ? error.message : String(error);
 			if (!launchAttempted && ownedForkFile) {
@@ -253,7 +247,11 @@ export default function splitExtension(pi: ExtensionAPI): void {
 		const epoch = generation;
 		const sessionId = ctx.sessionManager.getSessionId();
 		const result = await split(request, ctx, selectedId);
-		if (epoch !== generation || ctx.sessionManager.getSessionId() !== sessionId || result.status === "launched") return;
+		if (epoch !== generation || ctx.sessionManager.getSessionId() !== sessionId) return;
+		if (result.status === "launched") {
+			if (result.warning) ctx.ui.notify(result.warning, "warning");
+			return;
+		}
 		const label = request.kind === "fork" ? "Fork" : "Session";
 		const retained = result.sessionFile && (request.kind === "fork" || result.status === "uncertain")
 			? ` ${label} preserved at ${result.sessionFile}` : "";
@@ -262,7 +260,7 @@ export default function splitExtension(pi: ExtensionAPI): void {
 	}
 
 	for (const placement of ["split", "tab"] as const) {
-		const direction = placement === "split" ? " [right|below|left|above]" : "";
+		const direction = placement === "split" ? " [right|below]" : "";
 		const usage = `Usage: /${placement} [fresh|fork]${direction} [prompt] | /${placement} session "<session-file>" [prompt]`;
 		pi.registerCommand(placement, {
 			description: `Open Pi in a new Rex ${placement}. ${usage}`,
@@ -308,5 +306,13 @@ export default function splitExtension(pi: ExtensionAPI): void {
 	pi.registerShortcut("alt+shift+o", {
 		description: "Fork this conversation into a new Rex pane",
 		handler: (ctx) => run({ kind: "fork" }, ctx),
+	});
+	pi.registerShortcut("alt+t", {
+		description: "Open a fresh Pi conversation in a new Rex tab",
+		handler: (ctx) => run({ kind: "fresh", placement: "tab" }, ctx),
+	});
+	pi.registerShortcut("alt+shift+t", {
+		description: "Fork this conversation into a new Rex tab",
+		handler: (ctx) => run({ kind: "fork", placement: "tab" }, ctx),
 	});
 }

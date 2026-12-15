@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export type SplitDirection = "right" | "left" | "below" | "above";
-/** "split" uses the configured default; explicit directions bypass it. */
+/** "split" adds a sidebar pane; incompatible explicit directions are refused. */
 export type Placement = "split" | SplitDirection | "tab";
 
 export type SplitRequest = { placement?: Placement } & (
@@ -11,7 +11,7 @@ export type SplitRequest = { placement?: Placement } & (
 );
 
 export type SplitResult =
-	| { status: "launched"; pane: string; sessionFile?: string }
+	| { status: "launched"; pane: string; sessionFile?: string; warning?: string }
 	| { status: "refused"; message: string; sessionFile?: string }
 	| { status: "uncertain"; message: string; sessionFile?: string };
 

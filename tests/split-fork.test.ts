@@ -32,9 +32,11 @@ const args = process.argv.slice(2);
 fs.appendFileSync(path.join(root, "calls.jsonl"), JSON.stringify(args) + "\\n");
 const scenario = fs.readFileSync(path.join(root, "scenario"), "utf8");
 if (args[0] !== "--autostart=false") process.exit(2);
-if (args[1] === "block" && args[2] === "inspect") {
+if (args[1] === "window" && args[2] === "inspect") {
 	if (scenario === "gone") { console.error("missing block"); process.exit(1); }
-	console.log(JSON.stringify({ session_id: "session:project", block: { block_id: args[3] } }));
+	const file = path.join(root, "layout");
+	const layout = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { block_id: "block:source" };
+	console.log(JSON.stringify({ session_id: "session:project", layers: [{ kind: "tiled", layout }] }));
 	if (scenario === "hold") {
 		fs.writeFileSync(path.join(root, "checking"), "");
 		const timer = setInterval(() => {
@@ -42,9 +44,10 @@ if (args[1] === "block" && args[2] === "inspect") {
 		}, 5);
 		setTimeout(() => process.exit(1), 3000).unref();
 	}
-} else if (args[1] === "split" || args[1] === "run") {
+} else if (args[1] === "api" || args[1] === "run") {
 	if (scenario === "unknown") { console.error("placement failed after launch"); process.exit(1); }
-	console.log(JSON.stringify({ block_ids: ["block:child"], anchor_id: process.env.REX_BLOCK, window_id: "window:tab" }));
+	const anchor_id = args[1] === "api" ? JSON.parse(args.at(-1)).anchor_id : undefined;
+	console.log(JSON.stringify({ block_ids: ["block:child"], anchor_id, window_id: "window:tab" }));
 } else { process.exit(1); }
 `, { mode: 0o755 });
 	vi.stubEnv("FORK_TEST_ROOT", root);
@@ -116,16 +119,20 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		const leaf = h.manager.getLeafId();
 		await h.shortcut();
 		expect(h.errors).toEqual([]);
-		expect(h.calls()[0]).toEqual(["--autostart=false", "block", "inspect", "block:source", "--json"]);
+		expect(h.calls()[0]).toEqual(["--autostart=false", "window", "inspect", "--json"]);
 		const launch = h.calls()[1];
-		expect(launch.slice(0, launch.indexOf("--") + 2)).toEqual([
-			"--autostart=false", "split", "--block", "block:source", "--split", expect.stringMatching(/^(right|below)$/), "--session", "session:project",
-			"--cwd", h.cwd, "--shell=none", "--env", expect.stringMatching(/^PATH=/), "--json", "--", process.execPath,
-		]);
-		const paths = launch[launch.indexOf("--env") + 1].slice("PATH=".length).split(":");
+		expect(launch.slice(0, -1)).toEqual(["--autostart=false", "api", "call", "session.new_split"]);
+		const request = JSON.parse(launch.at(-1)!);
+		expect(request).toMatchObject({
+			session_id: "session:project", anchor_id: "block:source", direction: "horizontal", ratio: 0.6,
+			side: "after", focus: true, layout: { block: { options: { cwd: h.cwd, shell: "none" } } },
+		});
+		const { command, env } = request.layout.block.options;
+		expect(command[0]).toBe(process.execPath);
+		const paths = env.PATH.split(":");
 		expect(paths[0]).toBe(join(h.root, "bin"));
 		expect(paths).toHaveLength(new Set(paths).size);
-		const forkFile = launch[launch.lastIndexOf("--session") + 1];
+		const forkFile = command[command.indexOf("--session") + 1];
 		const fork = SessionManager.open(forkFile);
 		expect(fork.getHeader()?.parentSession).toBe(file);
 		expect(fork.getSessionId()).not.toBe(id);
@@ -143,42 +150,50 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		const prompt = "-inspect 'quoted paths'; do not run shell commands";
 		await h.session.prompt(`/split fork ${prompt}`);
 		const launch = h.calls()[1];
-		expect(launch.slice(-2)).toEqual(["--", prompt]);
+		expect(JSON.parse(launch.at(-1)!).layout.block.options.command.slice(-2)).toEqual(["--", prompt]);
 		expect(h.files()).toHaveLength(2);
 		expect(h.errors).toEqual([]);
 	});
 
-	it("adapts to pane size and honors preferences unless the user overrides them", async () => {
+	it("appends below the entire sidebar from any pane and refuses a fourth before forking", async () => {
 		const h = await harness();
-		const direction = () => {
-			const args = h.calls().at(-1)!;
-			return args[args.indexOf("--split") + 1];
-		};
-		const size = (columns: number, rows: number) => {
-			Object.defineProperties(process.stdout, { columns: { value: columns, configurable: true }, rows: { value: rows, configurable: true } });
-		};
-		const original = Object.getOwnPropertyDescriptors(process.stdout);
-		cleanup.push(() => {
-			for (const key of ["columns", "rows"] as const) {
-				if (original[key]) Object.defineProperty(process.stdout, key, original[key]);
-				else Reflect.deleteProperty(process.stdout, key);
-			}
-		});
-		size(200, 50);
+		const a = { block_id: "block:source" };
+		const b = { block_id: "block:b" };
+		const c = { block_id: "block:c" };
+		const pair = { split: { split_id: "split:pair", direction: "vertical", ratio: 0.5, before: b, after: c } };
+		function sidebar(after: object) {
+			writeFileSync(join(h.root, "layout"), JSON.stringify({
+				split: { split_id: "split:root", direction: "horizontal", ratio: 0.6, before: a, after },
+			}));
+		}
+		sidebar(b);
 		await h.session.prompt("/split");
-		expect(direction()).toBe("right");
-		size(100, 30);
+		expect(JSON.parse(h.calls().at(-1)!.at(-1)!)).toMatchObject({ anchor_id: "block:b", direction: "vertical", ratio: 0.5 });
+		sidebar(pair);
+		vi.stubEnv("REX_BLOCK", "block:c");
 		await h.session.prompt("/split");
-		expect(direction()).toBe("below");
-		writeFileSync(join(h.root, "split.json"), JSON.stringify({ minColumns: 45, splitRight: false, splitBelow: false }));
+		expect(JSON.parse(h.calls().at(-1)!.at(-1)!)).toMatchObject({ anchor_id: "split:pair", direction: "vertical", ratio: 2 / 3 });
+		sidebar({ split: { split_id: "split:three", direction: "vertical", ratio: 2 / 3, before: pair, after: { block_id: "block:d" } } });
+		const before = h.files();
+		await h.shortcut();
+		expect(h.notices.at(-1)?.message).toContain("Sidebar full (3/3)");
+		expect(h.calls()).toHaveLength(5);
+		expect(h.files()).toEqual(before);
+		await h.session.prompt("/tab");
+		expect(h.calls().at(-1)?.[1]).toBe("run");
+	});
+
+	it("honors the configured width and sidebar limit", async () => {
+		const h = await harness();
+		writeFileSync(join(h.root, "split.json"), JSON.stringify({ sidebarWidth: 50, maxSidebarPanes: 1 }));
 		await h.session.prompt("/split");
-		expect(direction()).toBe("left");
-		size(180, 100);
+		expect(JSON.parse(h.calls()[1].at(-1)!).ratio).toBe(0.5);
+		writeFileSync(join(h.root, "layout"), JSON.stringify({ split: {
+			split_id: "split:root", direction: "horizontal", ratio: 0.5,
+			before: { block_id: "block:source" }, after: { block_id: "block:b" },
+		} }));
 		await h.session.prompt("/split");
-		expect(direction()).toBe("above");
-		await h.session.prompt("/split fork below Review");
-		expect(direction()).toBe("below");
-		expect(h.calls().at(-1)?.slice(-2)).toEqual(["--", "Review"]);
+		expect(h.notices.at(-1)?.message).toContain("Sidebar full (1/1)");
 	});
 
 	it("opens a fresh tab in the source session without splitting or resuming", async () => {
@@ -198,6 +213,15 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		expect(h.calls()).toHaveLength(1);
 	});
 
+	it("refuses Rex's fallback window when it does not contain the invoking pane", async () => {
+		const h = await harness();
+		writeFileSync(join(h.root, "layout"), JSON.stringify({ block_id: "block:other" }));
+		await h.shortcut();
+		expect(h.calls()).toHaveLength(1);
+		expect(h.files()).toHaveLength(1);
+		expect(h.notices.at(-1)?.message).toContain("invoking Rex block");
+	});
+
 	it("retains the fork on ambiguous launch failures instead of deleting or retrying it", async () => {
 		const h = await harness("unknown");
 		await h.shortcut();
@@ -215,7 +239,7 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		const later = h.manager.appendMessage({ role: "user", content: "Later parent work", timestamp: 4 });
 		writeFileSync(join(h.root, "release"), "");
 		await opening;
-		const args = h.calls()[1];
+		const args = JSON.parse(h.calls()[1].at(-1)!).layout.block.options.command;
 		const fork = SessionManager.open(args[args.lastIndexOf("--session") + 1]);
 		expect(fork.getBranch().some((entry) => entry.id === later)).toBe(false);
 		expect(h.manager.getLeafId()).toBe(later);
@@ -252,7 +276,7 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		h.custom.mockResolvedValue({ kind: "session", placement: "split" });
 		await h.session.prompt("/open");
 		expect(h.options).toEqual([["1. Other"]]);
-		expect(h.calls().at(-1)?.slice(-2)).toEqual(["--session", other.getSessionFile()]);
+		expect(JSON.parse(h.calls().at(-1)!.at(-1)!).layout.block.options.command.slice(-2)).toEqual(["--session", other.getSessionFile()]);
 	});
 
 	it("refuses outside Rex and for ephemeral sessions without creating artifacts", async () => {
