@@ -1,11 +1,11 @@
 // Workflow inspired by mitsuhiko/agent-stuff/extensions/split-fork.ts at
 // 0865c849befd2021490679f96a8dee58c84ac857. Independently maintained Rex integration;
 // Pi's SessionManager owns serialization rather than a local JSONL implementation.
-import { SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
-import { existsSync, statSync, unlinkSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
-import { SPLIT_CHANNEL, type Placement, type SplitRequest, type SplitResult } from "../support/split.ts";
+import { existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { SPLIT_CHANNEL, type Placement, type SplitDirection, type SplitRequest, type SplitResult } from "../support/split.ts";
 import { assertResumable, completedSubagents } from "../support/subagent-session.ts";
 
 function rexReply(stdout: string): Record<string, unknown> {
@@ -22,17 +22,52 @@ function invocation(): string[] {
 	return [executable, script];
 }
 
-function parseRequest(args: string): SplitRequest {
+function isDirection(value: unknown): value is SplitDirection {
+	return value === "right" || value === "left" || value === "below" || value === "above";
+}
+
+function defaultDirection(): SplitDirection {
+	const file = join(getAgentDir(), "split.json");
+	let config: unknown = {};
+	if (existsSync(file)) {
+		try {
+			config = JSON.parse(readFileSync(file, "utf8"));
+		} catch (error) {
+			throw new Error(`Cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+	if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error(`Expected an object in ${file}.`);
+	const { direction = "auto", splitRight = true, splitBelow = true, minColumns = 80 } = config as Record<string, unknown>;
+	if (isDirection(direction)) return direction;
+	if (direction !== "auto" || typeof splitRight !== "boolean" || typeof splitBelow !== "boolean" ||
+		typeof minColumns !== "number" || !Number.isSafeInteger(minColumns) || minColumns < 1) {
+		throw new Error(`Invalid ${file}: expected direction auto/right/left/below/above, boolean splitRight/splitBelow and positive integer minColumns.`);
+	}
+	// Pi's TTY tracks this block, not the focused tab. Cells are roughly twice as tall as wide.
+	const { columns, rows } = process.stdout;
+	if (!columns || (columns >= 2 * minColumns && (!rows || columns >= 2 * rows))) return splitRight ? "right" : "left";
+	return splitBelow ? "below" : "above";
+}
+
+function parseRequest(args: string, command: "split" | "tab"): SplitRequest {
 	const input = args.trim();
-	if (!input) return { kind: "fresh" };
-	const mode = /^(fresh|fork)(?:\s+([\s\S]*))?$/.exec(input);
-	if (mode) return { kind: mode[1] === "fresh" ? "fresh" : "fork", prompt: mode[2]?.trim() };
+	if (!input) return { kind: "fresh", placement: command };
+	const first = input.split(/\s/, 1)[0];
+	const mode = first === "fresh" || first === "fork" ? first : undefined;
+	const rest = mode ? input.slice(mode.length).trimStart() : input;
+	const direction = rest.split(/\s/, 1)[0];
+	if (command === "split" && isDirection(direction)) {
+		return { kind: mode ?? "fresh", placement: direction, prompt: rest.slice(direction.length).trimStart() };
+	}
+	if (mode) {
+		return { kind: mode, placement: command, prompt: command === "split" ? rest.replace(/^--\s+/, "") : rest };
+	}
 	// Only the path is JSON-quoted. The rest is one prompt, not shell syntax.
 	const session = /^session\s+("(?:[^"\\]|\\.)*")(?:\s+([\s\S]*))?$/.exec(input);
 	if (session) {
 		const sessionFile: unknown = JSON.parse(session[1]);
 		if (typeof sessionFile === "string" && sessionFile.length > 0) {
-			return { kind: "session", sessionFile, prompt: session[2]?.trim() };
+			return { kind: "session", placement: command, sessionFile, prompt: session[2]?.trim() };
 		}
 	}
 	throw new Error("Invalid conversation mode.");
@@ -53,24 +88,25 @@ interface Selection {
 function chooseConversation(ctx: ExtensionContext): Promise<Selection | undefined> {
 	return ctx.ui.custom<Selection | undefined>((tui, theme, keys, done) => {
 		let index = 0;
-		let placement: Placement = "split";
+		const placements = [["split", "Auto"], ["right", "Right"], ["below", "Below"], ["tab", "Tab"]] as const;
+		let column = 0;
 		return {
 			invalidate() {},
 			render(width) {
 				return [
 					theme.bold("Open conversation"),
 					...choices.map(({ label }, i) => i === index ? theme.fg("accent", `❯ ${label}`) : `  ${label}`),
-					placement === "split" ? "← [Split]   Tab  →" : "←  Split   [Tab] →",
+					`← ${placements.map(([, label], i) => i === column ? `[${label}]` : label).join("  ")} →`,
 					theme.fg("dim", "↑↓ choose · Enter open · Esc cancel"),
 				].map((line) => truncateToWidth(line, width));
 			},
 			handleInput(data) {
 				if (keys.matches(data, "tui.select.cancel")) return done(undefined);
-				if (keys.matches(data, "tui.select.confirm")) return done({ kind: choices[index].kind, placement });
+				if (keys.matches(data, "tui.select.confirm")) return done({ kind: choices[index].kind, placement: placements[column][0] });
 				if (keys.matches(data, "tui.select.up")) index = (index + choices.length - 1) % choices.length;
 				else if (keys.matches(data, "tui.select.down")) index = (index + 1) % choices.length;
-				else if (keys.matches(data, "tui.editor.cursorLeft")) placement = "split";
-				else if (keys.matches(data, "tui.editor.cursorRight")) placement = "tab";
+				else if (keys.matches(data, "tui.editor.cursorLeft")) column = (column + placements.length - 1) % placements.length;
+				else if (keys.matches(data, "tui.editor.cursorRight")) column = (column + 1) % placements.length;
 				else return;
 				tui.requestRender();
 			},
@@ -133,6 +169,8 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			locked = true;
 			const command = invocation();
 			const tab = request.placement === "tab";
+			const target = tab ? ["run"] : ["split", "--block", pane, "--split",
+				isDirection(request.placement) ? request.placement : defaultDirection()];
 			const check = await pi.exec("rex", ["--autostart=false", "block", "inspect", pane, "--json"], { timeout: 30_000 });
 			// Context getters are live. Check generation first: old runtime getters
 			// may throw after reload. Never launch work for a replaced session.
@@ -171,7 +209,7 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			if (prompt) command.push("--", prompt);
 			launchAttempted = true;
 			const result = await pi.exec("rex", [
-				"--autostart=false", ...(tab ? ["run"] : ["split", "--block", pane]), "--session", rexSession,
+				"--autostart=false", ...target, "--session", rexSession,
 				// The WSL server need not have the invoking shell's Pi, Rex or project tools on PATH.
 				"--cwd", cwd, "--shell=none", "--env", "PATH", "--json", "--", ...command,
 			], { timeout: 30_000 });
@@ -221,18 +259,19 @@ export default function splitExtension(pi: ExtensionAPI): void {
 	}
 
 	for (const placement of ["split", "tab"] as const) {
-		const usage = `Usage: /${placement} [fresh|fork] [prompt] | /${placement} session "<session-file>" [prompt]`;
+		const direction = placement === "split" ? " [right|below|left|above]" : "";
+		const usage = `Usage: /${placement} [fresh|fork]${direction} [prompt] | /${placement} session "<session-file>" [prompt]`;
 		pi.registerCommand(placement, {
 			description: `Open Pi in a new Rex ${placement}. ${usage}`,
 			handler: async (args, ctx) => {
 				let request: SplitRequest;
 				try {
-					request = parseRequest(args);
+					request = parseRequest(args, placement);
 				} catch {
 					ctx.ui.notify(usage, "warning");
 					return;
 				}
-				await run({ ...request, placement }, ctx);
+				await run(request, ctx);
 			},
 		});
 	}

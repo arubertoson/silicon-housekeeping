@@ -48,6 +48,7 @@ if (args[1] === "block" && args[2] === "inspect") {
 } else { process.exit(1); }
 `, { mode: 0o755 });
 	vi.stubEnv("FORK_TEST_ROOT", root);
+	vi.stubEnv("PI_CODING_AGENT_DIR", root);
 	vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
 	vi.stubEnv("REX_BLOCK", "block:source");
 
@@ -118,7 +119,7 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		expect(h.calls()[0]).toEqual(["--autostart=false", "block", "inspect", "block:source", "--json"]);
 		const launch = h.calls()[1];
 		expect(launch.slice(0, launch.indexOf("--") + 2)).toEqual([
-			"--autostart=false", "split", "--block", "block:source", "--session", "session:project",
+			"--autostart=false", "split", "--block", "block:source", "--split", expect.stringMatching(/^(right|below)$/), "--session", "session:project",
 			"--cwd", h.cwd, "--shell=none", "--env", "PATH", "--json", "--", process.execPath,
 		]);
 		const forkFile = launch[launch.lastIndexOf("--session") + 1];
@@ -142,6 +143,39 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		expect(launch.slice(-2)).toEqual(["--", prompt]);
 		expect(h.files()).toHaveLength(2);
 		expect(h.errors).toEqual([]);
+	});
+
+	it("adapts to pane size and honors preferences unless the user overrides them", async () => {
+		const h = await harness();
+		const direction = () => {
+			const args = h.calls().at(-1)!;
+			return args[args.indexOf("--split") + 1];
+		};
+		const size = (columns: number, rows: number) => {
+			Object.defineProperties(process.stdout, { columns: { value: columns, configurable: true }, rows: { value: rows, configurable: true } });
+		};
+		const original = Object.getOwnPropertyDescriptors(process.stdout);
+		cleanup.push(() => {
+			for (const key of ["columns", "rows"] as const) {
+				if (original[key]) Object.defineProperty(process.stdout, key, original[key]);
+				else Reflect.deleteProperty(process.stdout, key);
+			}
+		});
+		size(200, 50);
+		await h.session.prompt("/split");
+		expect(direction()).toBe("right");
+		size(100, 30);
+		await h.session.prompt("/split");
+		expect(direction()).toBe("below");
+		writeFileSync(join(h.root, "split.json"), JSON.stringify({ minColumns: 45, splitRight: false, splitBelow: false }));
+		await h.session.prompt("/split");
+		expect(direction()).toBe("left");
+		size(180, 100);
+		await h.session.prompt("/split");
+		expect(direction()).toBe("above");
+		await h.session.prompt("/split fork below Review");
+		expect(direction()).toBe("below");
+		expect(h.calls().at(-1)?.slice(-2)).toEqual(["--", "Review"]);
 	});
 
 	it("opens a fresh tab in the source session without splitting or resuming", async () => {

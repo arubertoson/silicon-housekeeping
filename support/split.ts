@@ -1,6 +1,8 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-export type Placement = "split" | "tab";
+export type SplitDirection = "right" | "left" | "below" | "above";
+/** "split" uses the configured default; explicit directions bypass it. */
+export type Placement = "split" | SplitDirection | "tab";
 
 export type SplitRequest = { placement?: Placement } & (
 	| { kind: "fresh"; prompt?: string }

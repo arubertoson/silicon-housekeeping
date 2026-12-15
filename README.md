@@ -38,6 +38,23 @@ Append a prompt after `fresh`, `fork` or the JSON-quoted session path, e.g.
 `/tab fresh Investigate the failing tests`. Rex focuses the new terminal in
 the same project session. These conversations share files, not a worktree copy.
 
+By default, splits go right when the current pane has at least 160 columns
+and at least twice as many columns as rows. Otherwise they go below. Only
+the invoking pane is split. Override with `/split right`, `/split fork below`
+or `/open` (←/→ cycles Auto, Right, Below, Tab). `left` and `above` also work
+in commands. Use `/split fork -- below is the issue` for a literal prompt
+starting with a direction.
+
+Optional `~/.pi/agent/split.json` defaults, read on each automatic split:
+
+```json
+{ "direction": "auto", "splitRight": true, "splitBelow": true, "minColumns": 80 }
+```
+
+`minColumns` is the minimum width of each half for side-by-side placement.
+Set `splitRight` or `splitBelow` to `false` to prefer left or above instead.
+Set `direction` to `right`, `left`, `below` or `above` for a fixed default.
+
 Use `/open` → **Continue completed subagent** to pick a finished task by
 status and description. This resumes its saved conversation as interactive
 Pi, with normal interactive tools, not the original delegated tool restrictions.
