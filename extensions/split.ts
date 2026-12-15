@@ -2,9 +2,10 @@
 // 0865c849befd2021490679f96a8dee58c84ac857. Independently maintained Rex integration;
 // Pi's SessionManager owns serialization rather than a local JSONL implementation.
 import { SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth } from "@earendil-works/pi-tui";
 import { existsSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { SPLIT_CHANNEL, type SplitRequest, type SplitResult } from "../support/split.ts";
+import { SPLIT_CHANNEL, type Placement, type SplitRequest, type SplitResult } from "../support/split.ts";
 
 function rexReply(stdout: string): Record<string, unknown> {
 	const reply: unknown = JSON.parse(stdout);
@@ -34,6 +35,60 @@ function parseRequest(args: string): SplitRequest {
 		}
 	}
 	throw new Error("Invalid conversation mode.");
+}
+
+const choices = [
+	{ kind: "fork", label: "Fork current conversation" },
+	{ kind: "fresh", label: "Fresh conversation" },
+	{ kind: "session", label: "Resume existing conversation" },
+] as const;
+
+interface Selection {
+	kind: typeof choices[number]["kind"];
+	placement: Placement;
+}
+
+function chooseConversation(ctx: ExtensionContext): Promise<Selection | undefined> {
+	return ctx.ui.custom<Selection | undefined>((tui, theme, keys, done) => {
+		let index = 0;
+		let placement: Placement = "split";
+		return {
+			invalidate() {},
+			render(width) {
+				return [
+					theme.bold("Open conversation"),
+					...choices.map(({ label }, i) => i === index ? theme.fg("accent", `❯ ${label}`) : `  ${label}`),
+					placement === "split" ? "← [Split]   Tab  →" : "←  Split   [Tab] →",
+					theme.fg("dim", "↑↓ choose · Enter open · Esc cancel"),
+				].map((line) => truncateToWidth(line, width));
+			},
+			handleInput(data) {
+				if (keys.matches(data, "tui.select.cancel")) return done(undefined);
+				if (keys.matches(data, "tui.select.confirm")) return done({ kind: choices[index].kind, placement });
+				if (keys.matches(data, "tui.select.up")) index = (index + choices.length - 1) % choices.length;
+				else if (keys.matches(data, "tui.select.down")) index = (index + 1) % choices.length;
+				else if (keys.matches(data, "tui.editor.cursorLeft")) placement = "split";
+				else if (keys.matches(data, "tui.editor.cursorRight")) placement = "tab";
+				else return;
+				tui.requestRender();
+			},
+		};
+	});
+}
+
+interface Conversation {
+	label: string;
+	file: string;
+}
+
+async function savedConversations(ctx: ExtensionContext): Promise<Conversation[]> {
+	const manager = ctx.sessionManager;
+	const id = manager.getSessionId();
+	const sessions = await SessionManager.list(ctx.cwd, manager.getSessionDir() || undefined);
+	return sessions.filter((session) => session.id !== id).map((session) => ({
+		label: session.name || session.firstMessage || session.id,
+		file: session.path,
+	}));
 }
 
 export default function splitExtension(pi: ExtensionAPI): void {
@@ -180,6 +235,28 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			},
 		});
 	}
+	pi.registerCommand("open", {
+		description: "Choose a conversation to open in a Rex split or tab",
+		async handler(_args, ctx) {
+			if (ctx.mode !== "tui") return ctx.ui.notify("/open requires interactive Pi.", "warning");
+			const epoch = generation;
+			const id = ctx.sessionManager.getSessionId();
+			const current = () => epoch === generation && active && id === ctx.sessionManager.getSessionId();
+			const choice = await chooseConversation(ctx);
+			if (!choice || !current()) return;
+			if (choice.kind !== "session") return run({ kind: choice.kind, placement: choice.placement }, ctx);
+
+			const conversations = await savedConversations(ctx);
+			if (!current()) return;
+			if (!conversations.length) return ctx.ui.notify("No other saved conversations in this project.", "info");
+			const labels = conversations.map(({ label }, i) =>
+				`${i + 1}. ${label.replace(/[\x00-\x1f\x7f-\x9f\s]+/g, " ").trim().slice(0, 120)}`);
+			const selected = await ctx.ui.select("Resume conversation", labels);
+			if (!selected || !current()) return;
+			const conversation = conversations[labels.indexOf(selected)];
+			if (conversation) await run({ kind: "session", sessionFile: conversation.file, placement: choice.placement }, ctx);
+		},
+	});
 	pi.registerShortcut("alt+shift+o", {
 		description: "Fork this conversation into a new Rex pane",
 		handler: (ctx) => run({ kind: "fork" }, ctx),
