@@ -49,7 +49,7 @@ if (args[1] === "block" && args[2] === "inspect") {
 `, { mode: 0o755 });
 	vi.stubEnv("FORK_TEST_ROOT", root);
 	vi.stubEnv("PI_CODING_AGENT_DIR", root);
-	vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+	vi.stubEnv("PATH", `${bin}:${process.env.PATH}:${bin}`);
 	vi.stubEnv("REX_BLOCK", "block:source");
 
 	const manager = saved ? SessionManager.create(cwd, join(root, "sessions")) : SessionManager.inMemory(cwd);
@@ -120,8 +120,11 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		const launch = h.calls()[1];
 		expect(launch.slice(0, launch.indexOf("--") + 2)).toEqual([
 			"--autostart=false", "split", "--block", "block:source", "--split", expect.stringMatching(/^(right|below)$/), "--session", "session:project",
-			"--cwd", h.cwd, "--shell=none", "--env", "PATH", "--json", "--", process.execPath,
+			"--cwd", h.cwd, "--shell=none", "--env", expect.stringMatching(/^PATH=/), "--json", "--", process.execPath,
 		]);
+		const paths = launch[launch.indexOf("--env") + 1].slice("PATH=".length).split(":");
+		expect(paths[0]).toBe(join(h.root, "bin"));
+		expect(paths).toHaveLength(new Set(paths).size);
 		const forkFile = launch[launch.lastIndexOf("--session") + 1];
 		const fork = SessionManager.open(forkFile);
 		expect(fork.getHeader()?.parentSession).toBe(file);

@@ -4,7 +4,7 @@
 import { getAgentDir, SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { SPLIT_CHANNEL, type Placement, type SplitDirection, type SplitRequest, type SplitResult } from "../support/split.ts";
 import { assertResumable, completedSubagents } from "../support/subagent-session.ts";
 
@@ -207,11 +207,14 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			}
 			if (childFile) command.push("--session", childFile);
 			if (prompt) command.push("--", prompt);
+			// Bare --env PATH copies the Rex subprocess environment, which can include
+			// repeated shell paths. Bound nested launches while keeping lookup order.
+			const path = process.env.PATH;
+			const env = path === undefined ? [] : ["--env", `PATH=${[...new Set(path.split(delimiter))].join(delimiter)}`];
 			launchAttempted = true;
 			const result = await pi.exec("rex", [
 				"--autostart=false", ...target, "--session", rexSession,
-				// The WSL server need not have the invoking shell's Pi, Rex or project tools on PATH.
-				"--cwd", cwd, "--shell=none", "--env", "PATH", "--json", "--", ...command,
+				"--cwd", cwd, "--shell=none", ...env, "--json", "--", ...command,
 			], { timeout: 30_000 });
 			// A lost reply can follow creation. Never retry or remove the fork.
 			if (result.code !== 0 || result.killed) throw new Error(result.stderr.trim() || "Rex launch failed.");
