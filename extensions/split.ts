@@ -1,12 +1,16 @@
 // Workflow inspired by mitsuhiko/agent-stuff/extensions/split-fork.ts at
-// 0865c849befd2021490679f96a8dee58c84ac857. Independently maintained tmux integration;
+// 0865c849befd2021490679f96a8dee58c84ac857. Independently maintained Rex integration;
 // Pi's SessionManager owns serialization rather than a local JSONL implementation.
 import { SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { SPLIT_CHANNEL, type SplitRequest, type SplitResult } from "../support/split.ts";
 
-const usage = 'Usage: /split [fresh|fork] [prompt] | /split session "<session-file>" [prompt]';
+function rexReply(stdout: string): Record<string, unknown> {
+	const reply: unknown = JSON.parse(stdout);
+	if (!reply || typeof reply !== "object" || Array.isArray(reply)) throw new Error("Invalid Rex response.");
+	return reply as Record<string, unknown>;
+}
 
 function invocation(): string[] {
 	const executable = process.execPath;
@@ -29,7 +33,7 @@ function parseRequest(args: string): SplitRequest {
 			return { kind: "session", sessionFile, prompt: session[2]?.trim() };
 		}
 	}
-	throw new Error(usage);
+	throw new Error("Invalid conversation mode.");
 }
 
 export default function splitExtension(pi: ExtensionAPI): void {
@@ -47,11 +51,11 @@ export default function splitExtension(pi: ExtensionAPI): void {
 		try {
 			if (!active) return { status: "refused", message: "The split session is no longer active." };
 			if (ctx.mode !== "tui") {
-				return { status: "refused", message: "Split requires interactive Pi inside tmux." };
+				return { status: "refused", message: "Opening a conversation requires interactive Pi inside Rex." };
 			}
-			const pane = process.env.TMUX_PANE;
-			if (!process.env.TMUX || !pane || !/^%\d+$/.test(pane)) {
-				return { status: "refused", message: "Split requires a tmux pane." };
+			const pane = process.env.REX_BLOCK;
+			if (!pane || !/^block:[\w-]+$/.test(pane)) {
+				return { status: "refused", message: "Opening a conversation requires a Rex block." };
 			}
 			if (opening) return { status: "refused", message: "A split launch is already in progress." };
 
@@ -84,14 +88,20 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			opening = true;
 			locked = true;
 			const command = invocation();
-			const check = await pi.exec("env", ["DEV_WORKSPACE_BACKEND=tmux", "dev-workspace", "pane-can-add", pane], { timeout: 30_000 });
+			const tab = request.placement === "tab";
+			const check = await pi.exec("rex", ["--autostart=false", "block", "inspect", pane, "--json"], { timeout: 30_000 });
 			// Context getters are live. Check generation first: old runtime getters
 			// may throw after reload. Never launch work for a replaced session.
 			if (epoch !== generation || !active || ctx.sessionManager.getSessionId() !== sessionId) {
 				return { status: "refused", message: "The parent session changed before launch.", sessionFile: childFile };
 			}
 			if (check.code !== 0 || check.killed) {
-				return { status: "refused", message: check.stderr.trim() || "Cannot open another tmux pane.", sessionFile: childFile };
+				throw new Error(check.stderr.trim() || "Cannot locate the invoking Rex block.");
+			}
+			const { session_id: rexSession, block } = rexReply(check.stdout);
+			if (typeof rexSession !== "string" || !/^session:[\w-]+$/.test(rexSession) ||
+				!block || typeof block !== "object" || !("block_id" in block) || block.block_id !== pane) {
+				throw new Error("Cannot verify the invoking Rex block.");
 			}
 
 			if (kind === "fork") {
@@ -106,21 +116,21 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			if (childFile) command.push("--session", childFile);
 			if (prompt) command.push("--", prompt);
 			launchAttempted = true;
-			const result = await pi.exec("env", [
-				"DEV_WORKSPACE_BACKEND=tmux", "dev-workspace", "pane-run", pane, cwd, ...command,
+			const result = await pi.exec("rex", [
+				"--autostart=false", ...(tab ? ["run"] : ["split", "--block", pane]), "--session", rexSession,
+				"--cwd", cwd, "--shell=none", "--json", "--", ...command,
 			], { timeout: 30_000 });
-			// Exit 2 is refusal before pane creation, including a capacity race.
-			// All other failures can have launched Pi. Keep the fork; never retry.
-			if (result.code === 2 && !result.killed) {
-				launchAttempted = false;
-				throw new Error(result.stderr.trim() || "The pane launch was refused.");
-			}
-			if (result.code !== 0 || result.killed || !/^%\d+$/.test(result.stdout.trim())) {
-				throw new Error(result.stderr.trim() || "Could not confirm that the split pane opened.");
+			// A lost reply can follow creation. Never retry or remove the fork.
+			if (result.code !== 0 || result.killed) throw new Error(result.stderr.trim() || "Rex launch failed.");
+			const reply = rexReply(result.stdout);
+			const ids = reply.block_ids;
+			if (!Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== "string" || !/^block:[\w-]+$/.test(ids[0]) ||
+				ids[0] === pane || (tab ? typeof reply.window_id !== "string" : reply.anchor_id !== pane)) {
+				throw new Error("Could not confirm that the Rex block opened.");
 			}
 			// Return the actual outcome even if ownership changed during launch.
 			// UI callers below suppress notices in a replacement parent session.
-			return { status: "launched", pane: result.stdout.trim(), sessionFile: childFile };
+			return { status: "launched", pane: ids[0], sessionFile: childFile };
 		} catch (error) {
 			let message = error instanceof Error ? error.message : String(error);
 			if (!launchAttempted && ownedForkFile) {
@@ -154,21 +164,24 @@ export default function splitExtension(pi: ExtensionAPI): void {
 		ctx.ui.notify(`${result.message}${uncertain}${retained}`, result.status === "uncertain" ? "error" : "warning");
 	}
 
-	pi.registerCommand("split", {
-		description: `Open Pi in a new tmux pane. ${usage}`,
-		handler: async (args, ctx) => {
-			let request: SplitRequest;
-			try {
-				request = parseRequest(args);
-			} catch {
-				ctx.ui.notify(usage, "warning");
-				return;
-			}
-			await run(request, ctx);
-		},
-	});
+	for (const placement of ["split", "tab"] as const) {
+		const usage = `Usage: /${placement} [fresh|fork] [prompt] | /${placement} session "<session-file>" [prompt]`;
+		pi.registerCommand(placement, {
+			description: `Open Pi in a new Rex ${placement}. ${usage}`,
+			handler: async (args, ctx) => {
+				let request: SplitRequest;
+				try {
+					request = parseRequest(args);
+				} catch {
+					ctx.ui.notify(usage, "warning");
+					return;
+				}
+				await run({ ...request, placement }, ctx);
+			},
+		});
+	}
 	pi.registerShortcut("alt+shift+o", {
-		description: "Fork this conversation into a new tmux pane",
+		description: "Fork this conversation into a new Rex pane",
 		handler: (ctx) => run({ kind: "fork" }, ctx),
 	});
 }

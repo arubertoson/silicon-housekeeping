@@ -23,15 +23,17 @@ async function harness(scenario = "ok", saved = true) {
 	mkdirSync(bin);
 	writeFileSync(join(root, "scenario"), scenario);
 	// Only process launch is substituted; Pi loads the extension and serializes real sessions.
-	writeFileSync(join(bin, "dev-workspace"), `#!${process.execPath}
+	writeFileSync(join(bin, "rex"), `#!${process.execPath}
 const fs = require("node:fs");
 const path = require("node:path");
 const root = process.env.FORK_TEST_ROOT;
 const args = process.argv.slice(2);
 fs.appendFileSync(path.join(root, "calls.jsonl"), JSON.stringify(args) + "\\n");
 const scenario = fs.readFileSync(path.join(root, "scenario"), "utf8");
-if (args[0] === "pane-can-add") {
-	if (scenario === "full") { console.error("four-pane limit reached"); process.exit(2); }
+if (args[0] !== "--autostart=false") process.exit(2);
+if (args[1] === "block" && args[2] === "inspect") {
+	if (scenario === "gone") { console.error("missing block"); process.exit(1); }
+	console.log(JSON.stringify({ session_id: "session:project", block: { block_id: args[3] } }));
 	if (scenario === "hold") {
 		fs.writeFileSync(path.join(root, "checking"), "");
 		const timer = setInterval(() => {
@@ -39,16 +41,14 @@ if (args[0] === "pane-can-add") {
 		}, 5);
 		setTimeout(() => process.exit(1), 3000).unref();
 	}
-} else if (args[0] === "pane-run") {
-	if (scenario === "race") { console.error("four-pane limit reached"); process.exit(2); }
+} else if (args[1] === "split" || args[1] === "run") {
 	if (scenario === "unknown") { console.error("placement failed after launch"); process.exit(1); }
-	console.log("%42");
+	console.log(JSON.stringify({ block_ids: ["block:child"], anchor_id: process.env.REX_BLOCK, window_id: "window:tab" }));
 } else { process.exit(1); }
 `, { mode: 0o755 });
 	vi.stubEnv("FORK_TEST_ROOT", root);
 	vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
-	vi.stubEnv("TMUX", "/tmp/test-socket,123,0");
-	vi.stubEnv("TMUX_PANE", "%7");
+	vi.stubEnv("REX_BLOCK", "block:source");
 
 	const manager = saved ? SessionManager.create(cwd, join(root, "sessions")) : SessionManager.inMemory(cwd);
 	manager.appendModelChange("split-test", "local");
@@ -82,7 +82,7 @@ if (args[0] === "pane-can-add") {
 	const errors: string[] = [];
 	await session.bindExtensions({
 		mode: "tui",
-		uiContext: { notify: (message, type) => notices.push({ message, type }) } as ExtensionUIContext,
+		uiContext: { notify: (message, type) => { notices.push({ message, type }); } } as ExtensionUIContext,
 		onError: (error) => errors.push(error.error),
 	});
 	const shortcut = session.extensionRunner.getShortcuts({}).get("alt+shift+o");
@@ -98,7 +98,7 @@ if (args[0] === "pane-can-add") {
 	};
 }
 
-describe("tmux split fork mode through Pi's real extension runtime", () => {
+describe("Rex conversations through Pi's real extension runtime", () => {
 	it("Alt+Shift+O snapshots only the selected branch without changing the parent", async () => {
 		const h = await harness();
 		const file = h.manager.getSessionFile()!;
@@ -107,15 +107,17 @@ describe("tmux split fork mode through Pi's real extension runtime", () => {
 		const leaf = h.manager.getLeafId();
 		await h.shortcut();
 		expect(h.errors).toEqual([]);
-		expect(h.calls().map((args) => args[0])).toEqual(["pane-can-add", "pane-run"]);
+		expect(h.calls()[0]).toEqual(["--autostart=false", "block", "inspect", "block:source", "--json"]);
 		const launch = h.calls()[1];
-		expect(launch.slice(0, 3)).toEqual(["pane-run", "%7", h.cwd]);
-		expect(launch[3]).toBe(process.execPath);
-		const forkFile = launch[launch.indexOf("--session") + 1];
+		expect(launch.slice(0, launch.indexOf("--") + 2)).toEqual([
+			"--autostart=false", "split", "--block", "block:source", "--session", "session:project",
+			"--cwd", h.cwd, "--shell=none", "--json", "--", process.execPath,
+		]);
+		const forkFile = launch[launch.lastIndexOf("--session") + 1];
 		const fork = SessionManager.open(forkFile);
 		expect(fork.getHeader()?.parentSession).toBe(file);
 		expect(fork.getSessionId()).not.toBe(id);
-		expect(fork.getBranch().filter((entry) => entry.type === "message" && entry.message.role === "user").map((entry) => entry.message.content)).toEqual(["Shared context", "Selected branch"]);
+		expect(fork.getBranch().flatMap((entry) => entry.type === "message" && entry.message.role === "user" ? [entry.message.content] : [])).toEqual(["Shared context", "Selected branch"]);
 		expect(fork.getLabel(h.manager.getBranch()[1].id)).toBe("shared");
 		expect(h.manager.getSessionFile()).toBe(file);
 		expect(h.manager.getSessionId()).toBe(id);
@@ -134,13 +136,21 @@ describe("tmux split fork mode through Pi's real extension runtime", () => {
 		expect(h.errors).toEqual([]);
 	});
 
-	it.each(["full", "race"])("does not leave an unused fork when capacity is refused: %s", async (scenario) => {
-		const h = await harness(scenario);
+	it("opens a fresh tab in the source session without splitting or resuming", async () => {
+		const h = await harness();
+		await h.session.prompt("/tab");
+		const launch = h.calls()[1];
+		expect(launch.slice(0, 4)).toEqual(["--autostart=false", "run", "--session", "session:project"]);
+		expect(launch.slice(launch.indexOf("--") + 1)).toEqual([process.execPath, process.argv[1]]);
+	});
+
+	it("does not leave an unused fork if the source block is gone", async () => {
+		const h = await harness("gone");
 		const files = h.files();
 		await h.shortcut();
 		expect(h.files()).toEqual(files);
-		expect(h.notices.at(-1)?.message).toContain("four-pane limit");
-		expect(h.calls()).toHaveLength(scenario === "full" ? 1 : 2);
+		expect(h.notices.at(-1)?.message).toContain("missing block");
+		expect(h.calls()).toHaveLength(1);
 	});
 
 	it("retains the fork on ambiguous launch failures instead of deleting or retrying it", async () => {
@@ -151,7 +161,7 @@ describe("tmux split fork mode through Pi's real extension runtime", () => {
 		expect(h.notices.at(-1)?.message).toContain("Fork preserved at");
 	});
 
-	it("pins the invocation leaf while the parent appends during the capacity check", async () => {
+	it("pins the invocation leaf while the parent appends during Rex lookup", async () => {
 		const h = await harness("hold");
 		const opening = h.shortcut();
 		await expect.poll(() => readdirSync(h.root).includes("checking")).toBe(true);
@@ -161,19 +171,19 @@ describe("tmux split fork mode through Pi's real extension runtime", () => {
 		writeFileSync(join(h.root, "release"), "");
 		await opening;
 		const args = h.calls()[1];
-		const fork = SessionManager.open(args[args.indexOf("--session") + 1]);
+		const fork = SessionManager.open(args[args.lastIndexOf("--session") + 1]);
 		expect(fork.getBranch().some((entry) => entry.id === later)).toBe(false);
 		expect(h.manager.getLeafId()).toBe(later);
 	});
 
-	it("refuses outside tmux and for ephemeral sessions without creating artifacts", async () => {
+	it("refuses outside Rex and for ephemeral sessions without creating artifacts", async () => {
 		const h = await harness("ok", false);
 		await h.shortcut();
 		expect(h.calls()).toEqual([]);
 		expect(h.notices.at(-1)?.message).toContain("No saved conversation");
-		vi.stubEnv("TMUX", "");
+		vi.stubEnv("REX_BLOCK", "");
 		await h.shortcut();
 		expect(h.calls()).toEqual([]);
-		expect(h.notices.at(-1)?.message).toContain("requires a tmux pane");
+		expect(h.notices.at(-1)?.message).toContain("requires a Rex block");
 	});
 });

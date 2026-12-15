@@ -1,9 +1,12 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-export type SplitRequest =
+export type Placement = "split" | "tab";
+
+export type SplitRequest = { placement?: Placement } & (
 	| { kind: "fresh"; prompt?: string }
 	| { kind: "fork"; prompt?: string }
-	| { kind: "session"; sessionFile: string; prompt?: string };
+	| { kind: "session"; sessionFile: string; prompt?: string }
+);
 
 export type SplitResult =
 	| { status: "launched"; pane: string; sessionFile?: string }
@@ -16,7 +19,8 @@ type SplitLauncher = (request: SplitRequest, ctx: ExtensionContext) => Promise<S
 export const SPLIT_CHANNEL = "silicon-housekeeping:split";
 
 /**
- * Open a child beside interactive Pi in tmux. Requires extensions/split.ts to be
+ * Open a child beside Pi in Rex (default) or in a new tab in the same Rex session.
+ * `pane` is the new Rex block ID for either placement. Requires extensions/split.ts to be
  * loaded. Import this helper, not the extension factory; no launcher code or
  * module-global service state is copied into the caller.
  *
