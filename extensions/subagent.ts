@@ -536,8 +536,8 @@ export default function (pi: ExtensionAPI) {
 				return { content: [{ type: "text", text: `No model available${requested}.` }], details: { results: [] }, isError: true };
 			}
 			// Capture once before any sibling starts; no child observes later parent
-			// changes. Children never inherit this tool, which bounds in-process fan-out.
-			const toolSetup = captureSubagentTools(pi, ctx.isProjectTrusted(), [SUBAGENT_TOOL]);
+			// changes. Neither delegation nor the TUI's return address is inheritable.
+			const toolSetup = captureSubagentTools(pi, ctx.isProjectTrusted(), [SUBAGENT_TOOL, "agent_send"]);
 			const thinkingLevel = pi.getThinkingLevel();
 			const parentSessionFile = ctx.sessionManager.getSessionFile();
 			const agentBadge = formatAgentBadge(params.model);

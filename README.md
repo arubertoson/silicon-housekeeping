@@ -38,6 +38,16 @@ Append a prompt after `fresh`, `fork` or the JSON-quoted session path, e.g.
 `/tab fresh Investigate the failing tests`. Rex focuses the new terminal in
 the same project session. These conversations share files, not a worktree copy.
 
+In a fresh or forked Pi, ask **“Summarize your findings and send them back.”**
+`agent_send(to: "parent", message)` puts a report in the launching Pi's
+`/inbox` without starting a turn, changing a draft or closing the child.
+Review with ↑/↓, press **a** to add to context when idle, **d** to dismiss,
+or **Esc** to keep for later. Reports are untrusted text, not instructions.
+Only approved reports enter the conversation. The inbox holds up to 32
+reports of 16 KiB each in memory. Switching conversations, reloading or
+exiting drops pending reports and invalidates the return address. If delivery
+is uncertain, check `/inbox` before requesting another send.
+
 Splits are temporary side conversations. The first opens a right sidebar.
 Each subsequent split appends an equal row underneath, even when invoked
 from the primary pane. Rex reclaims space on close; the next split evens out

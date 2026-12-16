@@ -6,7 +6,7 @@ import { truncateToWidth } from "@earendil-works/pi-tui";
 import { existsSync, statSync, unlinkSync } from "node:fs";
 import { basename, delimiter, dirname, resolve } from "node:path";
 import { planLaunch } from "../support/rex-sidebar.ts";
-import { SPLIT_CHANNEL, type Placement, type SplitDirection, type SplitRequest, type SplitResult } from "../support/split.ts";
+import { parentAddress, SPLIT_CHANNEL, type Placement, type SplitDirection, type SplitRequest, type SplitResult } from "../support/split.ts";
 import { assertResumable, completedSubagents } from "../support/subagent-session.ts";
 
 function rexReply(stdout: string): Record<string, unknown> {
@@ -187,15 +187,18 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			// repeated shell paths. Bound nested launches while keeping lookup order.
 			const path = process.env.PATH;
 			const searchPath = path === undefined ? undefined : [...new Set(path.split(delimiter))].join(delimiter);
+			const parent = kind === "session" ? undefined : parentAddress(pi, sessionId);
+			const env = { PATH: searchPath, PI_AGENT_PARENT: parent };
 			const args = target ? ["api", "call", "session.new_split", JSON.stringify({
 				session_id: rexSession, ...target, side: "after", focus: true,
 				layout: { block: {
 					flavor: "com.superlogical.terminal.shell",
-					options: { cwd, shell: "none", command, env: searchPath === undefined ? undefined : { PATH: searchPath } },
+					options: { cwd, shell: "none", command, env },
 				} },
 			})] : [
 				"run", "--session", rexSession, "--cwd", cwd, "--shell=none",
-				...(searchPath === undefined ? [] : ["--env", `PATH=${searchPath}`]), "--json", "--", ...command,
+				...Object.entries(env).flatMap(([key, value]) => value === undefined ? [] : ["--env", `${key}=${value}`]),
+				"--json", "--", ...command,
 			];
 			launchAttempted = true;
 			const result = await pi.exec("rex", ["--autostart=false", ...args], { timeout: 30_000 });

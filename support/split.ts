@@ -20,6 +20,17 @@ type SplitLauncher = (request: SplitRequest, ctx: ExtensionContext) => Promise<S
 /** @internal Synchronous service lookup on Pi's shared extension event bus. */
 export const SPLIT_CHANNEL = "silicon-housekeeping:split";
 
+/** @internal The inbox publishes only its live registration for the invoking session. */
+export const PARENT_CHANNEL = "silicon-housekeeping:parent-address";
+
+export function parentAddress(pi: ExtensionAPI, sessionId: string): string | undefined {
+	let address: string | undefined;
+	pi.events.emit(PARENT_CHANNEL, (owner: string, value: string) => {
+		if (owner === sessionId) address = value;
+	});
+	return address;
+}
+
 /**
  * Open a child beside Pi in Rex (default) or in a new tab in the same Rex session.
  * `pane` is the new Rex block ID for either placement. Requires extensions/split.ts to be
@@ -32,7 +43,8 @@ export const SPLIT_CHANNEL = "silicon-housekeeping:split";
  *   });
  *
  * All modes use ctx.cwd. Fresh starts an empty conversation. Fork captures the
- * current source leaf before any await. Session opens an existing file directly;
+ * current source leaf before any await. Both pass the launching inbox address
+ * when available. Session opens an existing file without a return address;
  * relative paths resolve from ctx.cwd. The caller must finish preparing a valid
  * Pi session before calling. The launcher never rewrites or deletes that file.
  * The child Pi owns subsequent writes to it. The active parent file is refused.
