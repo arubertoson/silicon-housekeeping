@@ -537,7 +537,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			// Capture once before any sibling starts; no child observes later parent
 			// changes. Neither delegation nor the TUI's return address is inheritable.
-			const toolSetup = captureSubagentTools(pi, ctx.isProjectTrusted(), [SUBAGENT_TOOL, "agent_send"]);
+			const toolSetup = captureSubagentTools(pi, ctx.isProjectTrusted(), [SUBAGENT_TOOL, "agent_list", "agent_send"]);
 			const thinkingLevel = pi.getThinkingLevel();
 			const parentSessionFile = ctx.sessionManager.getSessionFile();
 			const agentBadge = formatAgentBadge(params.model);

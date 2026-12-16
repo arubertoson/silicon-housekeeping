@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 const helper = fileURLToPath(new URL("./pi_receive.lua", import.meta.url));
 const clientId = /^client:[\w-]+$/;
@@ -8,9 +9,9 @@ const maxBytes = 16_384;
 // JSON can expand each control byte to a six-character Unicode escape.
 const maxFrame = 6 * maxBytes + 1024;
 
-interface Address {
-	client: string;
-	registration: string;
+interface Identity {
+	project: string;
+	conversation: string;
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -18,16 +19,41 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 /** Consume a launch-only address so shells and unrelated Pi processes cannot inherit it. */
-export function takeParent(): Address | undefined {
+export function takeParent(): string | undefined {
 	const raw = process.env.PI_AGENT_PARENT;
 	delete process.env.PI_AGENT_PARENT;
-	if (!raw) return;
+	if (raw && validAddress(raw)) return raw;
+}
+
+function validAddress(raw: string) {
 	const [client, registration, ...extra] = raw.split("/");
-	if (!extra.length && clientId.test(client) && /^[a-f0-9-]{36}$/.test(registration)) return { client, registration };
+	return !extra.length && clientId.test(client) && /^[a-f0-9-]{36}$/.test(registration);
+}
+
+function label(value: string) {
+	return value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").trim().slice(0, 120).toWellFormed();
+}
+
+/** Ask connected Rex helpers for current names, never routing by display text. */
+export async function listPeers(self: string, signal?: AbortSignal) {
+	const script = fileURLToPath(new URL("./pi_peers.lua", import.meta.url));
+	const { stdout } = await promisify(execFile)("rex", ["--autostart=false", "do", script, `self=${self.split("/")[0]}`],
+		{ timeout: 5000, signal });
+	const peers: Array<Identity & { to: string }> = [];
+	for (const line of stdout.trim().split("\n")) {
+		if (!line) continue;
+		const peer: unknown = JSON.parse(line);
+		if (!record(peer) || typeof peer.client !== "string" || typeof peer.registration !== "string" ||
+			typeof peer.project !== "string" || typeof peer.conversation !== "string") continue;
+		const to = `${peer.client}/${peer.registration}`;
+		if (!validAddress(to) || !clientId.test(peer.client)) continue;
+		peers.push({ to, project: label(peer.project), conversation: label(peer.conversation) || "Untitled" });
+	}
+	return peers;
 }
 
 /** A registration lives only as long as this session's Rex connection. */
-export function receiveMail(enqueue: (message: string) => boolean, disconnected: () => void) {
+export function receiveMail(identity: () => Identity, enqueue: (message: string) => boolean, disconnected: () => void) {
 	const registration = randomUUID();
 	const child = spawn("rex", ["--autostart=false", "do", "--all", "--fail-fast", helper, `marker=${randomUUID()}`], {
 		stdio: ["pipe", "pipe", "ignore"],
@@ -59,7 +85,13 @@ export function receiveMail(enqueue: (message: string) => boolean, disconnected:
 			return;
 		}
 		const { id, message } = frame;
-		if (!address || typeof id !== "string" || typeof message !== "string") return fail();
+		if (!address || typeof id !== "string") return fail();
+		if (frame.describe === true) {
+			const { project, conversation } = identity();
+			child.stdin.write(JSON.stringify({ id, registration, project: label(project), conversation: label(conversation) }) + "\n");
+			return;
+		}
+		if (typeof message !== "string") return fail();
 		const received = frame.registration === registration && Buffer.byteLength(message) <= maxBytes && enqueue(message);
 		child.stdin.write(JSON.stringify({ id, received }) + "\n");
 	}
@@ -85,17 +117,21 @@ export function receiveMail(enqueue: (message: string) => boolean, disconnected:
 	return { close, get address() { return address; } };
 }
 
+export const RECEIVED = "Received in recipient inbox for review.";
+
 /** Only an acknowledgment from the addressed Rex client confirms enqueue. */
-export function sendMail(parent: Address, message: string, signal?: AbortSignal): Promise<string> {
+export function sendMail(to: string, message: string, signal?: AbortSignal): Promise<string> {
+	if (!validAddress(to)) throw new Error("Use an exact recipient from agent_list.");
+	const [client, registration] = to.split("/");
 	if (!message.trim() || Buffer.byteLength(message) > maxBytes) throw new Error("Send 1–16384 bytes of nonblank text.");
 	signal?.throwIfAborted();
 	return new Promise((resolve) => {
-		const uncertain = "Delivery uncertain. Check the parent inbox before resending. Do not retry automatically.";
+		const uncertain = "Delivery uncertain. Check the recipient inbox before resending. Do not retry automatically.";
 		const child = execFile("rex", ["--autostart=false", "api", "call", "client.perform", "-"],
 			{ timeout: 6000, maxBuffer: 8192, signal }, (error, stdout, stderr) => {
 				if (error) {
 					const unavailable = /code=(?:not_found|client_unavailable)\b/.test(stderr);
-					return resolve(unavailable ? "Parent is no longer available." : uncertain);
+					return resolve(unavailable ? "Recipient is no longer available." : uncertain);
 				}
 				let reply: unknown;
 				try {
@@ -103,12 +139,11 @@ export function sendMail(parent: Address, message: string, signal?: AbortSignal)
 				} catch {
 					return resolve(uncertain);
 				}
-				if (!record(reply) || reply.performed_by !== parent.client || !record(reply.result)) return resolve(uncertain);
-				if (reply.result.received === false) return resolve("Parent refused delivery (stale address, invalid report or full inbox).");
-				resolve(reply.result.received === true ? "Received in parent inbox for review." : uncertain);
+				if (!record(reply) || reply.performed_by !== client || !record(reply.result)) return resolve(uncertain);
+				if (reply.result.received === false) return resolve("Recipient refused delivery (stale address, invalid report or full inbox).");
+				resolve(reply.result.received === true ? RECEIVED : uncertain);
 			});
 		child.stdin?.on("error", () => resolve(uncertain));
-		child.stdin?.end(JSON.stringify({ client_id: parent.client, action: "pi.receive", timeout_ms: 4000,
-			args: { registration: parent.registration, message } }));
+		child.stdin?.end(JSON.stringify({ client_id: client, action: "pi.receive", timeout_ms: 4000, args: { registration, message } }));
 	});
 }

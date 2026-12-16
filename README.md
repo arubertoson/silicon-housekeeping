@@ -48,6 +48,15 @@ reports of 16 KiB each in memory. Switching conversations, reloading or
 exiting drops pending reports and invalidates the return address. If delivery
 is uncertain, check `/inbox` before requesting another send.
 
+Use `/send` to pick another live Pi on the same Rex server and compose a
+message, or `/send <message>` to send on selection. The picker shows the
+project directory name, conversation (`/name`), and a short registration ID.
+For identical names, open `/send` at the destination to check **This Pi**.
+For a model-assisted send, ask Pi to list peers with `agent_list`, then
+use `agent_send(to: "<exact to value>", message)`. Names are for display
+only. This works across unrelated projects and uses the same review flow.
+Alt+W still shows native Pi activity and lets you visit a conversation.
+
 Splits are temporary side conversations. The first opens a right sidebar.
 Each subsequent split appends an equal row underneath, even when invoked
 from the primary pane. Rex reclaims space on close; the next split evens out

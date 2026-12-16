@@ -1,7 +1,10 @@
 -- One Rex connection per Pi registration. Only this connection can reply.
 local action = 'pi.receive'
 local title = 'Receive Pi report ' .. rex.args.marker
-assert(rex.call('client.keymap', { actions = { { name = action, title = title } } }))
+assert(rex.call('client.keymap', { actions = {
+  { name = action, title = title },
+  { name = 'pi.describe', title = 'Describe Pi inbox' },
+} }))
 
 -- Match a fresh advertisement, not the invoking block or the last CLI client.
 local function identify()
@@ -19,20 +22,30 @@ local function identify()
   error('Pi client registration not found')
 end
 
+-- Pi watches the heartbeat and kills a stalled bridge. EOF means Pi exited.
+local function ask_pi(frame)
+  print(rex.json.encode(frame))
+  local reply = rex.json.decode(assert(io.read('*l')))
+  assert(reply.id == frame.id)
+  return reply
+end
+
 local client = identify()
 rex.on('client_perform_requested', function(_, event)
+  if event.action == 'pi.describe' then
+    local reply = ask_pi({ id = event.call_id, describe = true })
+    rex.call('client.reply', { call_id = event.call_id, result = reply })
+    return
+  end
   if event.action ~= action then
     return
   end
 
   local args = event.args or {}
   local received = false
-  if type(args.message) == 'string' and #args.message <= 16384
+  if type(args) == 'table' and type(args.message) == 'string' and #args.message <= 16384
     and type(args.registration) == 'string' and #args.registration == 36 then
-    print(rex.json.encode({ id = event.call_id, registration = args.registration, message = args.message }))
-    -- Pi watches the heartbeat and kills a stalled bridge. EOF means Pi exited.
-    local reply = rex.json.decode(assert(io.read('*l')))
-    assert(reply.id == event.call_id)
+    local reply = ask_pi({ id = event.call_id, registration = args.registration, message = args.message })
     received = reply.received == true
   end
   -- A late reply can fail if the requester timed out. Never replay it.
