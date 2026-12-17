@@ -1,30 +1,11 @@
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, vi } from "vitest";
 import { listPeers, receiveMail, sendMail, takeParent } from "../support/agent-mail.ts";
+import { privateRex, rexTest } from "./private-rex.ts";
 
-const rex = process.env.PATH?.split(delimiter).map(dir => join(dir, "rex")).find(existsSync);
-
-it.skipIf(!rex)("Rex acknowledges only enqueue at the exact live Pi registration", async () => {
-	const home = mkdtempSync(join(tmpdir(), "pi-mail-"));
-	const socket = join(home, "server.sock");
-	for (const name of Object.keys(process.env)) {
-		if (name.startsWith("REX_")) vi.stubEnv(name, undefined);
-	}
-	for (const name of ["HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"]) {
-		vi.stubEnv(name, name === "HOME" ? home : join(home, name));
-	}
-	const server = spawn(rex!, ["server", "run", "--listen", socket, "--state-dir", join(home, "server")], { stdio: "ignore" });
-	const exited = once(server, "exit");
+rexTest("Rex acknowledges only enqueue at the exact live Pi registration", async () => {
+	const server = await privateRex();
 	const inboxes: ReturnType<typeof receiveMail>[] = [];
 	try {
-		await vi.waitFor(() => expect(existsSync(socket)).toBe(true));
-		writeFileSync(join(home, "rex"), `#!/bin/sh\nexec "$TEST_REX" --autostart=false -S "$HOME/server.sock" "$@"\n`, { mode: 0o755 });
-		vi.stubEnv("TEST_REX", rex);
-		vi.stubEnv("PATH", home);
 		const reports: string[] = [];
 		const disconnected = vi.fn();
 		const identity = { project: "other", conversation: "Review" };
@@ -64,9 +45,5 @@ it.skipIf(!rex)("Rex acknowledges only enqueue at the exact live Pi registration
 		expect(first.address).toBeUndefined();
 	} finally {
 		for (const inbox of inboxes) inbox.close();
-		server.kill();
-		await exited;
-		vi.unstubAllEnvs();
-		rmSync(home, { recursive: true, force: true });
 	}
 });

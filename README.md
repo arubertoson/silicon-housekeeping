@@ -71,6 +71,13 @@ Find **Background <id>** there, press Enter to visit and Alt+A to return
 and hide it. Reports arrive in `/inbox`. Reporting and closing the launching
 Pi both leave the child running; closing the launcher invalidates its inbox.
 
+To move an **already running** Pi into the background, type `/hide` in it.
+Rex detaches the terminal without interrupting the turn or changing the inbox.
+Keep another tiled pane or tab open in the same project. Hiding the only pane
+in a tab closes that tab, not Pi. Use Alt+W → Enter to visit, Alt+A to return.
+
+### Sidebar layout
+
 Splits are temporary side conversations. The first opens a right sidebar.
 Each subsequent split appends an equal row underneath, even when invoked
 from the primary pane. Rex reclaims space on close; the next split evens out

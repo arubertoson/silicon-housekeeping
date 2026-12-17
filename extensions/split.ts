@@ -6,6 +6,7 @@ import { truncateToWidth } from "@earendil-works/pi-tui";
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync, unlinkSync } from "node:fs";
 import { basename, delimiter, dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { listPeers } from "../support/agent-mail.ts";
 import { planLaunch } from "../support/rex-sidebar.ts";
@@ -330,6 +331,24 @@ export default function splitExtension(pi: ExtensionAPI): void {
 		const uncertain = result.status === "uncertain" ? " Launch outcome is uncertain. Check Alt+W. Do not retry automatically." : "";
 		return `${result.message}${uncertain}${retained}`;
 	}
+
+	pi.registerCommand("hide", {
+		description: "Hide this running Pi in Rex. Visit again with Alt+W.",
+		async handler(args, ctx) {
+			if (args.trim()) return ctx.ui.notify("Usage: /hide", "warning");
+			const pane = process.env.REX_BLOCK;
+			if (!active || ctx.mode !== "tui" || !pane || !/^block:[\w-]+$/.test(pane)) {
+				return ctx.ui.notify("/hide requires interactive Pi inside Rex.", "warning");
+			}
+			const epoch = generation;
+			const script = fileURLToPath(new URL("../support/pi_hide.lua", import.meta.url));
+			const result = await pi.exec("rex", ["--autostart=false", "do", "-b", pane, script,
+				`pane=${pane}`, `pid=${process.pid}`], { timeout: 5000 }).catch(() => undefined);
+			if (epoch !== generation) return;
+			const reply = result && !result.killed && result.code === 0 ? result.stdout.trim() : "";
+			if (reply !== "detached") ctx.ui.notify(reply || "Could not confirm hide. Check Alt+W before retrying.", "warning");
+		},
+	});
 
 	pi.registerCommand("background", {
 		description: "Launch an independent Pi without taking focus: /background fresh|fork <prompt>",
