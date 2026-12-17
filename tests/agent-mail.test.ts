@@ -29,10 +29,12 @@ it.skipIf(!rex)("Rex acknowledges only enqueue at the exact live Pi registration
 		const disconnected = vi.fn();
 		const identity = { project: "other", conversation: "Review" };
 		const first = receiveMail(() => ({ project: "local", conversation: "Review" }), () => false, disconnected);
+		const marker = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+		vi.stubEnv("REX_BLOCK", "block:child");
 		const second = receiveMail(() => identity, text => {
 			reports.push(text);
 			return true;
-		}, disconnected);
+		}, disconnected, marker);
 		const duplicate = receiveMail(() => ({ project: "other", conversation: "Review" }), () => false, disconnected);
 		inboxes.push(first, second, duplicate);
 		await vi.waitFor(() => expect(first.address && second.address && duplicate.address).toBeTruthy());
@@ -41,6 +43,7 @@ it.skipIf(!rex)("Rex acknowledges only enqueue at the exact live Pi registration
 		expect(takeParent()).toBeUndefined();
 		vi.stubEnv("PI_AGENT_PARENT", first.address);
 		const other = takeParent()!;
+		expect(await listPeers(other, undefined, { marker, block: "block:child" })).toEqual([{ ...identity, to: parent }]);
 		const peers = await listPeers(other);
 		expect(peers).toHaveLength(2);
 		expect(peers).toContainEqual({ ...identity, to: duplicate.address });

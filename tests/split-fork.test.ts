@@ -7,6 +7,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import splitExtension from "../extensions/split.ts";
+import { PARENT_CHANNEL } from "../support/split.ts";
 import { SUBAGENT_OWNER } from "../support/subagent-session.ts";
 
 const cleanup: (() => void)[] = [];
@@ -44,10 +45,16 @@ if (args[1] === "window" && args[2] === "inspect") {
 		}, 5);
 		setTimeout(() => process.exit(1), 3000).unref();
 	}
+} else if (args[1] === "block" && args[2] === "inspect") {
+	console.log(JSON.stringify({ session_id: "session:project", block: { block_id: "block:source" } }));
+} else if (args[1] === "do") {
+	// An unrelated Pi answering discovery must not confirm this launch.
+	console.log(JSON.stringify({ block: "block:other", client: "client:other", registration: "a".repeat(36), project: "test", conversation: "test" }));
 } else if (args[1] === "api" || args[1] === "run") {
 	if (scenario === "unknown") { console.error("placement failed after launch"); process.exit(1); }
 	const anchor_id = args[1] === "api" ? JSON.parse(args.at(-1)).anchor_id : undefined;
-	console.log(JSON.stringify({ block_ids: ["block:child"], anchor_id, window_id: "window:tab" }));
+	console.log(JSON.stringify(args[3] === "session.new_block" ? { block_id: "block:child" } :
+		{ block_ids: ["block:child"], anchor_id, window_id: "window:tab" }));
 } else { process.exit(1); }
 `, { mode: 0o755 });
 	vi.stubEnv("FORK_TEST_ROOT", root);
@@ -75,7 +82,11 @@ if (args[1] === "window" && args[2] === "inspect") {
 	const loader = new DefaultResourceLoader({
 		cwd, agentDir: root, settingsManager,
 		noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
-		extensionFactories: [splitExtension],
+		extensionFactories: [splitExtension, (pi) => {
+			pi.events.on(PARENT_CHANNEL, receive => {
+				if (typeof receive === "function") receive(manager.getSessionId(), "client:source/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+			});
+		}],
 	});
 	await loader.reload();
 	const { session } = await createAgentSession({
@@ -202,6 +213,26 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		const launch = h.calls()[1];
 		expect(launch.slice(0, 4)).toEqual(["--autostart=false", "run", "--session", "session:project"]);
 		expect(launch.slice(launch.indexOf("--") + 1)).toEqual([process.execPath, process.argv[1]]);
+	});
+
+	it("keeps one detached fork without claiming readiness when another Pi answers", async () => {
+		const h = await harness();
+		h.manager.appendMessage({
+			role: "assistant", api: "openai-completions", provider: "split-test", model: "local", timestamp: 4, stopReason: "toolUse",
+			content: [{ type: "toolCall", id: "pending", name: "agent_launch", arguments: {} }],
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		});
+		await h.session.prompt("/background fork /quit");
+		const launches = h.calls().filter(args => args[3] === "session.new_block");
+		expect(launches).toHaveLength(1);
+		const { options } = JSON.parse(launches[0].at(-1)!);
+		expect(options.env.PI_AGENT_PARENT).toMatch(/^client:source\//);
+		expect(options.command.slice(-2)).toEqual(["--", "Task: /quit"]);
+		const fork = SessionManager.open(options.command[options.command.indexOf("--session") + 1]);
+		expect(fork.getBranch().findLast(entry => entry.type === "message")).toMatchObject({ message: { content: "Selected branch" } });
+		expect(h.files()).toHaveLength(2);
+		expect(h.notices.at(-1)?.message).toContain("readiness is unconfirmed");
 	});
 
 	it("does not leave an unused fork if the source block is gone", async () => {

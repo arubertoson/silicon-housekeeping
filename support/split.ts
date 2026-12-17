@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 export type SplitDirection = "right" | "left" | "below" | "above";
 /** "split" adds a sidebar pane; incompatible explicit directions are refused. */
-export type Placement = "split" | SplitDirection | "tab";
+export type Placement = "split" | SplitDirection | "tab" | "background";
 
 export type SplitRequest = { placement?: Placement } & (
 	| { kind: "fresh"; prompt?: string }
@@ -11,11 +11,16 @@ export type SplitRequest = { placement?: Placement } & (
 );
 
 export type SplitResult =
-	| { status: "launched"; pane: string; sessionFile?: string; warning?: string }
+	| { status: "launched"; pane: string; sessionFile?: string; warning?: string; background?: { name: string; recipient?: string } }
 	| { status: "refused"; message: string; sessionFile?: string }
 	| { status: "uncertain"; message: string; sessionFile?: string };
 
 type SplitLauncher = (request: SplitRequest, ctx: ExtensionContext) => Promise<SplitResult>;
+
+/** Use the same short name in the launcher notice and the Alt+W picker. */
+export function backgroundName(marker: string) {
+	return `Background ${marker.slice(0, 8)}`;
+}
 
 /** @internal Synchronous service lookup on Pi's shared extension event bus. */
 export const SPLIT_CHANNEL = "silicon-housekeeping:split";
@@ -32,8 +37,9 @@ export function parentAddress(pi: ExtensionAPI, sessionId: string): string | und
 }
 
 /**
- * Open a child beside Pi in Rex (default) or in a new tab in the same Rex session.
- * `pane` is the new Rex block ID for either placement. Requires extensions/split.ts to be
+ * Open a child beside Pi (default), in a new tab or detached in the same Rex session.
+ * Background requires a fresh or forked conversation, a prompt and a live inbox.
+ * `pane` is the new Rex block ID for all placements. Requires extensions/split.ts to be
  * loaded. Import this helper, not the extension factory; no launcher code or
  * module-global service state is copied into the caller.
  *
@@ -50,7 +56,8 @@ export function parentAddress(pi: ExtensionAPI, sessionId: string): string | und
  * The child Pi owns subsequent writes to it. The active parent file is refused.
  *
  * No parent session switch, messages, editor changes, or UI notices occur here.
- * "launched" confirms the pane, not child readiness. "refused" means no launch
+ * "launched" confirms the block. For background launches only, background.recipient confirms
+ * the new Pi answered discovery; a warning means readiness is unknown. "refused" means no launch
  * occurred, including busy, stale ownership, and a missing split extension.
  * "uncertain" means a launch may have occurred: do not retry automatically.
  * sessionFile identifies a retained child file when known; fresh has no known

@@ -57,6 +57,20 @@ use `agent_send(to: "<exact to value>", message)`. Names are for display
 only. This works across unrelated projects and uses the same review flow.
 Alt+W still shows native Pi activity and lets you visit a conversation.
 
+### Background Pi
+
+`/background fresh Investigate the failing tests and send findings to parent`
+starts an interactive Pi without taking focus. Use `/background fork <prompt>`
+to copy the current branch instead. Both share the checkout. The model can
+use `agent_launch` with `kind` (`fresh` or `fork`) and `prompt` when asked.
+Ask for a report in the prompt; completion alone sends nothing.
+
+**Pi ready** means the new inbox answered, not that the task succeeded.
+If launch or readiness is uncertain, check Alt+W before launching again.
+Find **Background <id>** there, press Enter to visit and Alt+A to return
+and hide it. Reports arrive in `/inbox`. Reporting and closing the launching
+Pi both leave the child running; closing the launcher invalidates its inbox.
+
 Splits are temporary side conversations. The first opens a right sidebar.
 Each subsequent split appends an equal row underneath, even when invoked
 from the primary pane. Rex reclaims space on close; the next split evens out

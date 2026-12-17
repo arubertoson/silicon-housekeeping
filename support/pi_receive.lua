@@ -3,7 +3,7 @@ local action = 'pi.receive'
 local title = 'Receive Pi report ' .. rex.args.marker
 assert(rex.call('client.keymap', { actions = {
   { name = action, title = title },
-  { name = 'pi.describe', title = 'Describe Pi inbox' },
+  { name = 'pi.describe', title = 'Describe Pi inbox ' .. rex.args.marker },
 } }))
 
 -- Match a fresh advertisement, not the invoking block or the last CLI client.

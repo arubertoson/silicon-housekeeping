@@ -35,16 +35,18 @@ function label(value: string) {
 }
 
 /** Ask connected Rex helpers for current names, never routing by display text. */
-export async function listPeers(self: string, signal?: AbortSignal) {
+export async function listPeers(self: string, signal?: AbortSignal, launch?: { marker: string; block: string }) {
 	const script = fileURLToPath(new URL("./pi_peers.lua", import.meta.url));
-	const { stdout } = await promisify(execFile)("rex", ["--autostart=false", "do", script, `self=${self.split("/")[0]}`],
-		{ timeout: 5000, signal });
+	const args = ["--autostart=false", "do", script, `self=${self.split("/")[0]}`];
+	if (launch) args.push(`marker=${launch.marker}`);
+	const { stdout } = await promisify(execFile)("rex", args, { timeout: launch ? 10_000 : 5000, signal });
 	const peers: Array<Identity & { to: string }> = [];
 	for (const line of stdout.trim().split("\n")) {
 		if (!line) continue;
 		const peer: unknown = JSON.parse(line);
 		if (!record(peer) || typeof peer.client !== "string" || typeof peer.registration !== "string" ||
 			typeof peer.project !== "string" || typeof peer.conversation !== "string") continue;
+		if (launch && peer.block !== launch.block) continue;
 		const to = `${peer.client}/${peer.registration}`;
 		if (!validAddress(to) || !clientId.test(peer.client)) continue;
 		peers.push({ to, project: label(peer.project), conversation: label(peer.conversation) || "Untitled" });
@@ -53,9 +55,9 @@ export async function listPeers(self: string, signal?: AbortSignal) {
 }
 
 /** A registration lives only as long as this session's Rex connection. */
-export function receiveMail(identity: () => Identity, enqueue: (message: string) => boolean, disconnected: () => void) {
+export function receiveMail(identity: () => Identity, enqueue: (message: string) => boolean, disconnected: () => void, marker: string = randomUUID()) {
 	const registration = randomUUID();
-	const child = spawn("rex", ["--autostart=false", "do", "--all", "--fail-fast", helper, `marker=${randomUUID()}`], {
+	const child = spawn("rex", ["--autostart=false", "do", "--all", "--fail-fast", helper, `marker=${marker}`], {
 		stdio: ["pipe", "pipe", "ignore"],
 	});
 	let address: string | undefined;
@@ -88,7 +90,8 @@ export function receiveMail(identity: () => Identity, enqueue: (message: string)
 		if (!address || typeof id !== "string") return fail();
 		if (frame.describe === true) {
 			const { project, conversation } = identity();
-			child.stdin.write(JSON.stringify({ id, registration, project: label(project), conversation: label(conversation) }) + "\n");
+			child.stdin.write(JSON.stringify({ id, registration, block: process.env.REX_BLOCK,
+				project: label(project), conversation: label(conversation) }) + "\n");
 			return;
 		}
 		if (typeof message !== "string") return fail();

@@ -3,7 +3,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { listPeers, RECEIVED, receiveMail, sendMail, takeParent } from "../support/agent-mail.ts";
-import { PARENT_CHANNEL } from "../support/split.ts";
+import { backgroundName, PARENT_CHANNEL } from "../support/split.ts";
 
 function shortId(address: string) {
 	return address.split("/")[1].slice(0, 8);
@@ -49,6 +49,10 @@ export default function inbox(pi: ExtensionAPI) {
 		if (ctx.mode !== "tui" || !process.env.REX_BLOCK) return;
 		session = ctx.sessionManager.getSessionId();
 		const parent = event.reason === "startup" ? takeParent() : undefined;
+		const marker = process.env.PI_AGENT_LAUNCH;
+		delete process.env.PI_AGENT_LAUNCH;
+		const launch = parent && marker && /^[a-f0-9-]{36}$/.test(marker) ? marker : undefined;
+		if (launch) pi.setSessionName(backgroundName(launch));
 		const local = receiveMail(() => ({
 			project: basename(ctx.cwd) || ctx.cwd,
 			conversation: ctx.sessionManager.getSessionName() || "Untitled",
@@ -62,7 +66,7 @@ export default function inbox(pi: ExtensionAPI) {
 			return true;
 		}, () => {
 			if (current(ctx)) ctx.ui.notify("Rex inbox disconnected. New reports cannot arrive.", "warning");
-		});
+		}, launch);
 		bridge = local;
 		pi.registerTool({
 			name: "agent_list", label: "List Pi peers",

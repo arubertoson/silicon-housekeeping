@@ -3,10 +3,13 @@
 // Pi's SessionManager owns serialization rather than a local JSONL implementation.
 import { SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
+import { randomUUID } from "node:crypto";
 import { existsSync, statSync, unlinkSync } from "node:fs";
 import { basename, delimiter, dirname, resolve } from "node:path";
+import { Type } from "typebox";
+import { listPeers } from "../support/agent-mail.ts";
 import { planLaunch } from "../support/rex-sidebar.ts";
-import { parentAddress, SPLIT_CHANNEL, type Placement, type SplitDirection, type SplitRequest, type SplitResult } from "../support/split.ts";
+import { backgroundName, parentAddress, SPLIT_CHANNEL, type Placement, type SplitDirection, type SplitRequest, type SplitResult } from "../support/split.ts";
 import { assertResumable, completedSubagents } from "../support/subagent-session.ts";
 
 function rexReply(stdout: string): Record<string, unknown> {
@@ -15,12 +18,40 @@ function rexReply(stdout: string): Record<string, unknown> {
 	return reply as Record<string, unknown>;
 }
 
+// Detached launchers have no window. Pin the source block explicitly instead
+// of falling back to whichever Rex window happens to be focused.
+function backgroundPlan(reply: Record<string, unknown>, pane: string) {
+	const { session_id: session, block } = reply;
+	if (typeof session !== "string" || !/^session:[\w-]+$/.test(session) ||
+		!block || typeof block !== "object" || !("block_id" in block) || block.block_id !== pane) {
+		throw new Error("Cannot verify the invoking Rex block.");
+	}
+	return { session, split: undefined, resizes: undefined };
+}
+
 function invocation(): string[] {
 	const executable = process.execPath;
 	if (!/^(node|bun)(\.exe)?$/i.test(basename(executable))) return [executable];
 	const script = process.argv[1];
 	if (!script || !existsSync(script)) throw new Error("Cannot identify the running Pi entry point.");
 	return [executable, script];
+}
+
+// A model-initiated fork can happen inside the tool call being copied. Keep
+// completed exchanges, but never give the child a dangling tool request.
+function backgroundLeaf(ctx: ExtensionContext) {
+	const branch = ctx.sessionManager.getBranch();
+	const results = new Set<string>();
+	for (let i = branch.length - 1; i >= 0; i--) {
+		const entry = branch[i];
+		if (entry.type !== "message") continue;
+		const message = entry.message;
+		if (message.role === "toolResult") results.add(message.toolCallId);
+		if (message.role !== "assistant") continue;
+		if (message.content.some(part => part.type === "toolCall" && !results.has(part.id))) return entry.parentId;
+		break;
+	}
+	return ctx.sessionManager.getLeafId();
 }
 
 function isDirection(value: unknown): value is SplitDirection {
@@ -107,10 +138,26 @@ export default function splitExtension(pi: ExtensionAPI): void {
 	let generation = 0;
 	let active = false;
 	let opening = false;
-	pi.on("session_start", () => { generation++; active = true; });
+	pi.on("session_start", (_event, ctx) => {
+		generation++;
+		active = true;
+		if (ctx.mode !== "tui" || !process.env.REX_BLOCK) return;
+		pi.registerTool({
+			name: "agent_launch", label: "Launch background Pi",
+			description: "Only when asked, launch an independent interactive Pi in the background in this checkout. Fresh starts empty; fork copies the branch. Include an explicit request to send findings to parent if requested. No automatic report. Never repeat an uncertain launch.",
+			parameters: Type.Object({ kind: Type.Union([Type.Literal("fresh"), Type.Literal("fork")]), prompt: Type.String() }),
+			executionMode: "sequential",
+			async execute(_id, { kind, prompt }, signal, _update, toolCtx) {
+				const result = await split({ kind, prompt, placement: "background" }, toolCtx, undefined, signal);
+				const recipient = result.status === "launched" && result.background?.recipient;
+				const text = outcome(result, kind) + (recipient ? ` Inbox: ${recipient}` : "");
+				return { content: [{ type: "text", text }], details: result };
+			},
+		});
+	});
 	pi.on("session_shutdown", () => { generation++; active = false; });
 
-	async function split(request: SplitRequest, ctx: ExtensionContext, selectedId?: string): Promise<SplitResult> {
+	async function split(request: SplitRequest, ctx: ExtensionContext, selectedId?: string, signal?: AbortSignal): Promise<SplitResult> {
 		let locked = false;
 		let launchAttempted = false;
 		let childFile: string | undefined;
@@ -124,17 +171,21 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			if (!pane || !/^block:[\w-]+$/.test(pane)) {
 				return { status: "refused", message: "Opening a conversation requires a Rex block." };
 			}
-			if (opening) return { status: "refused", message: "A split launch is already in progress." };
+			if (opening) return { status: "refused", message: "A Pi launch is already in progress." };
 
 			const epoch = generation;
 			const sessionId = ctx.sessionManager.getSessionId();
 			const sourceFile = ctx.sessionManager.getSessionFile();
-			const leaf = ctx.sessionManager.getLeafId();
+			const background = request.placement === "background";
+			if (background && (request.kind === "session" || !request.prompt?.trim())) {
+				throw new Error("Usage: /background fresh|fork <prompt>");
+			}
+			const leaf = background && request.kind === "fork" ? backgroundLeaf(ctx) : ctx.sessionManager.getLeafId();
 			const cwd = ctx.cwd;
 			const kind = request.kind;
 			const prompt = request.prompt;
 			if (kind === "fork" && (!sourceFile || !leaf || !existsSync(sourceFile))) {
-				return { status: "refused", message: "No saved conversation to fork yet. Use /split fresh for a fresh Pi session." };
+				return { status: "refused", message: "No saved conversation to fork yet. Choose fresh instead." };
 			}
 			if (kind === "session") {
 				if (!request.sessionFile) throw new Error("A prepared session file is required.");
@@ -146,8 +197,9 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			opening = true;
 			locked = true;
 			const command = invocation();
-			const tab = request.placement === "tab";
-			const check = await pi.exec("rex", ["--autostart=false", "window", "inspect", "--json"], { timeout: 30_000 });
+			signal?.throwIfAborted();
+			const inspect = background ? ["block", "inspect", pane] : ["window", "inspect"];
+			const check = await pi.exec("rex", ["--autostart=false", ...inspect, "--json"], { timeout: 30_000 });
 			// Context getters are live. Check generation first: old runtime getters
 			// may throw after reload. Never launch work for a replaced session.
 			if (epoch !== generation || !active || ctx.sessionManager.getSessionId() !== sessionId) {
@@ -156,7 +208,12 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			if (check.code !== 0 || check.killed) {
 				throw new Error(check.stderr.trim() || "Cannot locate the invoking Rex block.");
 			}
-			const { session: rexSession, split: target, resizes } = planLaunch(rexReply(check.stdout), pane, tab);
+			signal?.throwIfAborted();
+			const parent = kind === "session" ? undefined : parentAddress(pi, sessionId);
+			if (background && !parent) throw new Error("Background launch requires a connected Pi inbox.");
+			const source = rexReply(check.stdout);
+			const { session: rexSession, split: target, resizes } = background
+				? backgroundPlan(source, pane) : planLaunch(source, pane, request.placement === "tab");
 			if (target && isDirection(request.placement)) {
 				const next = target.direction === "horizontal" ? "right" : "below";
 				if (request.placement !== next) throw new Error(`The next sidebar pane opens ${next}. Use /split or /tab.`);
@@ -182,19 +239,20 @@ export default function splitExtension(pi: ExtensionAPI): void {
 				if (!childFile || !existsSync(childFile)) throw new Error("Pi could not persist the forked conversation.");
 			}
 			if (childFile) command.push("--session", childFile);
-			if (prompt) command.push("--", prompt);
+			// Even after --, Pi treats @ as a file and / as an extension command.
+			if (prompt) command.push("--", background && /^\s*[@/!]/.test(prompt) ? `Task: ${prompt}` : prompt);
 			// Bare --env PATH copies the Rex subprocess environment, which can include
 			// repeated shell paths. Bound nested launches while keeping lookup order.
 			const path = process.env.PATH;
 			const searchPath = path === undefined ? undefined : [...new Set(path.split(delimiter))].join(delimiter);
-			const parent = kind === "session" ? undefined : parentAddress(pi, sessionId);
-			const env = { PATH: searchPath, PI_AGENT_PARENT: parent };
-			const args = target ? ["api", "call", "session.new_split", JSON.stringify({
+			const marker = background ? randomUUID() : undefined;
+			const env = { PATH: searchPath, PI_AGENT_PARENT: parent, PI_AGENT_LAUNCH: marker };
+			const block = { flavor: "com.superlogical.terminal.shell", options: { cwd, shell: "none", command, env } };
+			const args = marker ? ["api", "call", "session.new_block", JSON.stringify({
+				session_id: rexSession, idempotency_key: marker, ...block,
+			})] : target ? ["api", "call", "session.new_split", JSON.stringify({
 				session_id: rexSession, ...target, side: "after", focus: true,
-				layout: { block: {
-					flavor: "com.superlogical.terminal.shell",
-					options: { cwd, shell: "none", command, env },
-				} },
+				layout: { block },
 			})] : [
 				"run", "--session", rexSession, "--cwd", cwd, "--shell=none",
 				...Object.entries(env).flatMap(([key, value]) => value === undefined ? [] : ["--env", `${key}=${value}`]),
@@ -205,10 +263,16 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			// A lost reply can follow creation. Never retry or remove the fork.
 			if (result.code !== 0 || result.killed) throw new Error(result.stderr.trim() || "Rex launch failed.");
 			const reply = rexReply(result.stdout);
-			const ids = reply.block_ids;
+			const ids = background ? [reply.block_id] : reply.block_ids;
 			if (!Array.isArray(ids) || ids.length !== 1 || typeof ids[0] !== "string" || !/^block:[\w-]+$/.test(ids[0]) ||
-				ids[0] === pane || (target ? reply.anchor_id !== target.anchor_id : typeof reply.window_id !== "string")) {
+				ids[0] === pane || (!background && (target ? reply.anchor_id !== target.anchor_id : typeof reply.window_id !== "string"))) {
 				throw new Error("Could not confirm that the Rex block opened.");
+			}
+			if (marker && parent) {
+				const [peer] = await listPeers(parent, signal, { marker, block: ids[0] }).catch(() => []);
+				const name = backgroundName(marker);
+				return { status: "launched", pane: ids[0], sessionFile: childFile, background: { name, recipient: peer?.to },
+					warning: peer ? undefined : `Rex created ${ids[0]} but Pi readiness is unconfirmed. Check Alt+W for ${name}. Do not retry automatically.` };
 			}
 			// Creation is confirmed. A resize failure must not turn it into a failed launch.
 			let warning: string | undefined;
@@ -251,16 +315,30 @@ export default function splitExtension(pi: ExtensionAPI): void {
 		const sessionId = ctx.sessionManager.getSessionId();
 		const result = await split(request, ctx, selectedId);
 		if (epoch !== generation || ctx.sessionManager.getSessionId() !== sessionId) return;
-		if (result.status === "launched") {
-			if (result.warning) ctx.ui.notify(result.warning, "warning");
-			return;
-		}
-		const label = request.kind === "fork" ? "Fork" : "Session";
-		const retained = result.sessionFile && (request.kind === "fork" || result.status === "uncertain")
-			? ` ${label} preserved at ${result.sessionFile}` : "";
-		const uncertain = result.status === "uncertain" ? " Launch outcome is uncertain. Do not retry automatically." : "";
-		ctx.ui.notify(`${result.message}${uncertain}${retained}`, result.status === "uncertain" ? "error" : "warning");
+		if (result.status === "launched" && !result.warning && !result.background) return;
+		const severity = result.status === "launched" && !result.warning ? "info" : "warning";
+		ctx.ui.notify(outcome(result, request.kind), result.status === "uncertain" ? "error" : severity);
 	}
+
+	function outcome(result: SplitResult, kind: SplitRequest["kind"]) {
+		if (result.status === "launched") {
+			return result.warning ?? `Pi ready. Visit ${result.background?.name} with Alt+W.`;
+		}
+		const label = kind === "fork" ? "Fork" : "Session";
+		const retained = result.sessionFile && (kind === "fork" || result.status === "uncertain")
+			? ` ${label} preserved at ${result.sessionFile}` : "";
+		const uncertain = result.status === "uncertain" ? " Launch outcome is uncertain. Check Alt+W. Do not retry automatically." : "";
+		return `${result.message}${uncertain}${retained}`;
+	}
+
+	pi.registerCommand("background", {
+		description: "Launch an independent Pi without taking focus: /background fresh|fork <prompt>",
+		async handler(args, ctx) {
+			const match = /^(fresh|fork)\s+([\s\S]+)$/.exec(args.trim());
+			if (!match) return ctx.ui.notify("Usage: /background fresh|fork <prompt>", "warning");
+			await run({ kind: match[1] === "fork" ? "fork" : "fresh", placement: "background", prompt: match[2] }, ctx);
+		},
+	});
 
 	for (const placement of ["split", "tab"] as const) {
 		const direction = placement === "split" ? " [right|below]" : "";
