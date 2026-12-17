@@ -1,8 +1,8 @@
 // Local compatibility copy of mitsuhiko/agent-stuff/extensions/prompt-editor.ts
 // at 0865c849befd2021490679f96a8dee58c84ac857. Keep the upstream file untouched;
 // this copy adapts the model selector to the host Pi runtime API.
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { CustomEditor } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, SessionStartEvent } from "@earendil-works/pi-coding-agent";
+import { CustomEditor, parseArgs } from "@earendil-works/pi-coding-agent";
 import { isKeyRelease, isKeyRepeat, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import path from "node:path";
 import os from "node:os";
@@ -1254,6 +1254,14 @@ function applyEditor(pi: ExtensionAPI, ctx: ExtensionContext) {
 // Extension Export
 // =============================================================================
 
+/** CLI choices belong to the initial conversation, not a later /new. */
+export function shouldApplySavedMode(reason: SessionStartEvent["reason"], argv: string[]): boolean {
+	if (reason === "new") return true;
+	if (reason === "resume" || reason === "fork") return false;
+	const args = parseArgs(argv);
+	return args.model === undefined && args.thinking === undefined;
+}
+
 export default function (pi: ExtensionAPI) {
 	pi.registerCommand("mode", {
 		description: "Select prompt mode",
@@ -1311,7 +1319,8 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	pi.on("session_start", async (_event, ctx) => {
+	pi.on("session_start", async (event, ctx) => {
+		if (ctx.mode !== "tui") return;
 		lastObservedModel = { provider: ctx.model?.provider, modelId: ctx.model?.id };
 		await ensureRuntime(pi, ctx);
 		customOverlay = null;
@@ -1320,7 +1329,7 @@ export default function (pi: ExtensionAPI) {
 		const isFreshSession = branch.every(
 			(entry) => entry.type === "model_change" || entry.type === "thinking_level_change",
 		);
-		if (isFreshSession) {
+		if (isFreshSession && shouldApplySavedMode(event.reason, process.argv.slice(2))) {
 			// Pi records the default model/thinking level before session_start, even for a
 			// fresh session. Ignore those initialization entries and apply the last mode.
 			await applyMode(pi, ctx, runtime.data.currentMode);
@@ -1340,6 +1349,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("model_select", async (event, ctx) => {
+		if (ctx.mode !== "tui") return;
 		// Always track the last observed model for overlay/store correctness.
 		lastObservedModel = { provider: event.model.provider, modelId: event.model.id };
 

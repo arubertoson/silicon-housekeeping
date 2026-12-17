@@ -1,5 +1,11 @@
 {
   "careful": "Check edge ${1} cases and avoid ${2:test} unrelated changes.",
   "asd": "Explain using the ASD-STE100 standard.",
-  "investigate": "Investigate and report back with concrete findings."
+  "investigate": "Investigate and report back with concrete findings.",
+  "sub": "Use subagent and wait for the result. Give it a self-contained brief.\nTask: ${1:Describe the task}",
+  "bg": "Use agent_launch with kind fresh. Give the agent a self-contained prompt including any instructions below. Do not wait for completion.\nTask: ${1:Describe the task}",
+  "fork": "Use agent_launch with kind fork. Include any instructions below in the child prompt. Do not wait for completion.\nTask: ${1:Describe the task}",
+  "ask": "Use agent_list to find ${1:project or conversation}. If the match is ambiguous, ask which one. Use agent_send to send this question to the existing agent: ${2:Question}",
+  "report": "Send a concise report to the launching Pi with agent_send to parent. Include the outcome, evidence and anything still unresolved.",
+  "qa": "Human acceptance is required. When ready, provide a short hands-on test walkthrough and wait for feedback. Report readiness separately from acceptance. Send any final report only after explicit approval."
 }

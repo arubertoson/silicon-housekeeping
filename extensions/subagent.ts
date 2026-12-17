@@ -4,7 +4,7 @@
  * Deliberately adopted and maintained in Silicon Housekeeping from
  * https://github.com/pasky/pi-amplike
  * Reference commit: 4019ce681df16c65e6dadb82427a0cf16c57a147.
- * Local changes: native Pi 1.4.0 session lifecycle, children reconstructed from
+ * Local changes: native Pi session lifecycle, children reconstructed from
  * the invoking session's tool setup, and removal of Amp permissions, settings
  * and modes.
  *
@@ -20,6 +20,7 @@ import {
 	type AgentSession,
 	type CreateAgentSessionOptions,
 	type ExtensionAPI,
+	type ExtensionFactory,
 	type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, Text, type Component, type MarkdownTheme } from "@earendil-works/pi-tui";
@@ -301,6 +302,7 @@ export interface RunSubagentOptions {
 	task: string;
 	/** Captured invoking-session setup; the only source of child extensions and tools. */
 	toolSetup: SubagentToolSetup;
+	providerExtension?: ExtensionFactory;
 	/** Exact registered names; omitted inherits the captured loadout. */
 	tools?: string[];
 	agentBadge?: string;
@@ -347,10 +349,13 @@ export async function runSubagent(options: RunSubagentOptions): Promise<SingleRe
 		settingsManager.setProjectTrusted(toolSetup.projectTrusted);
 		const resourceLoader = new DefaultResourceLoader({
 			cwd, agentDir, settingsManager,
-			// Children load the same discovered extensions as the parent (providers
-			// such as claude-code exist only as extensions); tools are narrowed by
-			// subagentToolBoundary. Source paths are not added to avoid double loading.
-			extensionFactories: [...sources.factories, subagentToolBoundary(selected)],
+			noExtensions: true,
+			additionalExtensionPaths: sources.paths,
+			extensionFactories: [
+				...sources.factories,
+				...(options.providerExtension ? [options.providerExtension] : []),
+				subagentToolBoundary(selected),
+			],
 			appendSystemPromptOverride: (base) => [...base, SUBAGENT_PROMPT],
 		});
 		await resourceLoader.reload();
@@ -431,6 +436,8 @@ export async function runSubagent(options: RunSubagentOptions): Promise<SingleRe
 		});
 		if (extensionErrors.length) throw new Error(extensionErrors.join("\n"));
 		await waitForSubagentMcpTools(child, selected, signal);
+		// Pi 1.10 retains the order of already-active tools, even across a reorder.
+		child.setActiveToolsByName([]);
 		child.setActiveToolsByName(selected.active);
 		verifySubagentTools(child, selected);
 		if (signal?.aborted) throw new Error("aborted during setup");
@@ -538,6 +545,15 @@ export default function (pi: ExtensionAPI) {
 			// Capture once before any sibling starts; no child observes later parent
 			// changes. Neither delegation nor the TUI's return address is inheritable.
 			const toolSetup = captureSubagentTools(pi, ctx.isProjectTrusted(), [SUBAGENT_TOOL, "agent_list", "agent_send", "agent_launch"]);
+			// Provider-only extensions (e.g. Claude Code) don't appear in the tool sources.
+			// Copy the selected registration without rediscovering unrelated extensions.
+			const provider = model.provider;
+			const native = ctx.modelRegistry.getRegisteredNativeProvider(provider);
+			const config = ctx.modelRegistry.getRegisteredProviderConfig(provider);
+			const providerExtension: ExtensionFactory = (child) => {
+				if (native) child.registerProvider(native);
+				if (config) child.registerProvider(provider, config);
+			};
 			const thinkingLevel = pi.getThinkingLevel();
 			const parentSessionFile = ctx.sessionManager.getSessionFile();
 			const agentBadge = formatAgentBadge(params.model);
@@ -552,7 +568,7 @@ export default function (pi: ExtensionAPI) {
 			const results = await mapWithConcurrency(params.tasks, MAX_CONCURRENCY, async (task, index) => {
 				const result = await runSubagent({
 					cwd: ctx.cwd, model, thinkingLevel, task, agentBadge, tools: params.tools, toolSetup,
-					parentSessionFile, signal,
+					parentSessionFile, signal, providerExtension,
 					onProgress: (current) => {
 						progress[index] = current;
 						update();

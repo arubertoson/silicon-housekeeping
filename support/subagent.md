@@ -1,7 +1,7 @@
 # Subagent runner
 
-`extensions/subagent.ts` is a single-file Pi 1.4.0 extension, discovered on
-`/reload` when this repository is linked to `~/.pi/agent`. It retains pi-amplike's collapsed progress
+`extensions/subagent.ts` is discovered through the `extensions/` link installed
+by `just install`. It retains pi-amplike's collapsed progress
 boxes, expanded Markdown output, tool-call previews, usage, and model badges.
 
 The rendering was deliberately adopted from
@@ -14,8 +14,7 @@ the source header.
 ```json
 {
   "tasks": ["Review ./draft.md and return a short list of corrections."],
-  "tools": ["read"],
-  "skills": ["writing"]
+  "tools": ["read"]
 }
 ```
 
@@ -24,17 +23,14 @@ the source header.
 - `model`: optional exact `provider/modelId`. Otherwise inherit the parent's
   model. Thinking inherits from the parent, subject to Pi's model capability
   clamping. Unknown explicit models fail rather than falling back.
-- `tools`: omitted preserves Pi defaults; `[]` disables all agent-callable
-  tools. A nonempty list enables only exact available names, including
-  non-default built-ins such as `grep`. Unknown names, patterns, and `+name` or
+- `tools`: omitted inherits the parent's active and callable tools, except for
+  delegation and interactive agent messaging/launch tools. `[]` disables all
+  agent-callable tools. A nonempty list selects exact registered names only.
+  Unknown names, patterns, and `+name` or
   `-name` modifiers fail before prompting.
-- `skills`: omitted preserves Pi discovery; `[]` exposes none. Nonempty lists
-  select discovered names or explicit skill files/root directories. Relative
-  paths use the child cwd; prefix directory paths with `./` to distinguish them
-  from names. Missing or ambiguous selections fail before prompting. Pi handles
-  discovery and parsing; selection advertises skills without injecting bodies.
 
-Both lists apply to every task. Each child owns its settings, resource loader,
+The selection applies to every task. Children choose relevant skills through
+Pi discovery. Each child owns its settings, resource loader,
 conversation, and tool configuration; parent and sibling selections are unchanged.
 
 ## Native Pi behaviour
@@ -46,20 +42,18 @@ Cancellation awaits native abort; cleanup emits extension shutdown and disposes
 the session. Transcripts persist in Pi's normal session storage and are linked
 to the parent session when available. Results include session paths.
 
-Extensions are not automatically rediscovered in in-process children, to avoid
-reusing parent extensions with shared module state. Programmatic callers of
-`runSubagent()` can supply `extensionPaths` explicitly; these paths use Pi's
-resource loader and child cwd. Only use extensions safe for concurrent sessions.
-There is no separate extension configuration file or invocation parameter.
+Children reconstruct selected tools from their registered sources rather than
+rediscovering all extensions. The runner checks tool contracts and the active
+and callable sets before prompting. The selected model's extension provider
+registration is passed separately, even if it supplies no tools.
 
 This is context/tool configuration, **not an OS sandbox**. Children share the
-filesystem and process authority. The SDK creates each child's normal model/auth
-runtime; parent-only runtime provider registrations are not copied.
+filesystem and process authority. Coordinate writers or use separate workspaces.
 
 ## Verification
 
 ```sh
-npm test -- tests/subagent.test.ts
+npm test -- subagent.test.ts
 ```
 
 Tests use real SDK resource discovery and session construction, plus synthetic

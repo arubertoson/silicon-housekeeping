@@ -332,21 +332,27 @@ export default function splitExtension(pi: ExtensionAPI): void {
 		return `${result.message}${uncertain}${retained}`;
 	}
 
+	async function hide(ctx: ExtensionContext) {
+		const pane = process.env.REX_BLOCK;
+		if (!active || ctx.mode !== "tui" || !pane || !/^block:[\w-]+$/.test(pane)) {
+			return ctx.ui.notify("/hide requires interactive Pi inside Rex.", "warning");
+		}
+		const epoch = generation;
+		const script = fileURLToPath(new URL("../support/pi_hide.lua", import.meta.url));
+		const result = await pi.exec("rex", ["--autostart=false", "do", "-b", pane, script,
+			`pane=${pane}`, `pid=${process.pid}`], { timeout: 5000 }).catch(() => undefined);
+		if (epoch !== generation) return;
+		const reply = result && !result.killed && result.code === 0 ? result.stdout.trim() : "";
+		if (reply !== "detached") ctx.ui.notify(reply || "Could not confirm hide. Check Alt+W before retrying.", "warning");
+	}
+
+	const hideDescription = "Hide this running Pi in Rex. Visit again with Alt+W.";
+	pi.registerShortcut("alt+h", { description: hideDescription, handler: hide });
 	pi.registerCommand("hide", {
-		description: "Hide this running Pi in Rex. Visit again with Alt+W.",
+		description: hideDescription,
 		async handler(args, ctx) {
 			if (args.trim()) return ctx.ui.notify("Usage: /hide", "warning");
-			const pane = process.env.REX_BLOCK;
-			if (!active || ctx.mode !== "tui" || !pane || !/^block:[\w-]+$/.test(pane)) {
-				return ctx.ui.notify("/hide requires interactive Pi inside Rex.", "warning");
-			}
-			const epoch = generation;
-			const script = fileURLToPath(new URL("../support/pi_hide.lua", import.meta.url));
-			const result = await pi.exec("rex", ["--autostart=false", "do", "-b", pane, script,
-				`pane=${pane}`, `pid=${process.pid}`], { timeout: 5000 }).catch(() => undefined);
-			if (epoch !== generation) return;
-			const reply = result && !result.killed && result.code === 0 ? result.stdout.trim() : "";
-			if (reply !== "detached") ctx.ui.notify(reply || "Could not confirm hide. Check Alt+W before retrying.", "warning");
+			await hide(ctx);
 		},
 	});
 

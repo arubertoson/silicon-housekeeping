@@ -1,6 +1,13 @@
 import { KeybindingsManager, TUI_KEYBINDINGS, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PromptEditor } from "../extensions/prompt-editor.ts";
+import { PromptEditor, shouldApplySavedMode } from "../extensions/prompt-editor.ts";
+
+it("keeps explicit startup choices without mistaking prompt text for flags or changing /new", () => {
+	expect(shouldApplySavedMode("startup", ["--model", "provider/model"])).toBe(false);
+	expect(shouldApplySavedMode("startup", ["--thinking", "off"])).toBe(false);
+	expect(shouldApplySavedMode("startup", ["--", "--model", "example"])).toBe(true);
+	expect(shouldApplySavedMode("new", ["--thinking", "off"])).toBe(true);
+});
 
 const plain = (text: string) => text;
 const theme: EditorTheme = {

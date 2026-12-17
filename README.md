@@ -17,11 +17,39 @@ in `~/.config/agents/`. Borrowing a broom doesn't make it mine; see
 
 - `extensions/` — extension source, grouped by extension where appropriate.
 - `skills/` — internal skills and their references.
-- `commands/` — Pi prompt commands/templates.
+- `prompts/` — Pi prompt templates.
 - `support/` — shared implementation code used by extensions.
 - `tests/` — tests, kept out of the extension-loading path.
-- Root-level `settings.json` and `keybindings.json` — Pi runtime configuration. This repository can be linked directly to `~/.pi/agent`; do not commit credentials, sessions, trust state, logs, package caches, or installed dependencies.
-- `projects/pi-mono/.pi/` — Pi-mono-specific project resources, kept separate from global user configuration.
+- `config/` — global agent instructions and initial model modes. The root `AGENTS.md` applies only to this repository.
+- `settings.json`, `keybindings.json`, `snippets.json` — linked configuration. Pi can write settings back here; review the diff after updates.
+
+## Installation
+
+Use a permanent checkout and a real `~/.pi/agent` directory, **not** a link to
+this repository. Use Node.js, npm, Pi (tested with 1.10.0), Bash, GNU coreutils
+and `just`. Run `npm ci` for local development and tests.
+
+1. Review `settings.json`. External paths are machine-specific: the four
+   agent-stuff extensions, Parley, pi-cached-compaction and pi-claude-code
+   need their own checkouts. Make `npm:@ff-labs/pi-fff` available in Pi's
+   package directory. The installer does not fetch packages or credentials.
+2. Run `just plan` to preview links and check for conflicts. Resolve any
+   blockers manually, then run `just install`. To stage elsewhere, set
+   `PI_CODING_AGENT_DIR` for both commands (`PI_AGENT_DIR` is a legacy
+   installer fallback only).
+3. Check `pi list` and start Pi. The linked `extensions/` directory is
+   discovered automatically. Restart or `/reload` after extension changes.
+
+`modes.json` is seeded from `config/modes.json` only if absent. Use `/mode`
+or Ctrl+P to select or cycle modes. New interactive conversations use the
+last mode unless started with `--model` or `--thinking`. Scripted runs keep
+Pi's own selection. Sessions, auth, trust, MCP configuration and package
+caches stay local to the agent directory, outside this checkout.
+
+Rex is required only for Rex pane and messaging features. The dotfiles
+tmux fallback uses `dev-workspace`; its old agent overview expects a status
+publisher that this configuration no longer provides. Ordinary Pi, shell
+questions and in-process subagents do not require Rex.
 
 ## Pi conversations in Rex
 
@@ -71,7 +99,7 @@ Find **Background <id>** there, press Enter to visit and Alt+A to return
 and hide it. Reports arrive in `/inbox`. Reporting and closing the launching
 Pi both leave the child running; closing the launcher invalidates its inbox.
 
-To move an **already running** Pi into the background, type `/hide` in it.
+To move an **already running** Pi into the background, press Alt+H or type `/hide`.
 Rex detaches the terminal without interrupting the turn or changing the inbox.
 Keep another tiled pane or tab open in the same project. Hiding the only pane
 in a tab closes that tab, not Pi. Use Alt+W → Enter to visit, Alt+A to return.
@@ -111,17 +139,16 @@ instead of opening its file twice. Check there before retrying an uncertain laun
 
 `/commit [issue] [files/instructions]` is an extension, not a prompt template.
 Code selects and validates Git or jj (jj wins when colocated); the agent reviews
-and commits the requested work locally. It uses `gpt-6-luna` with low thinking,
-then restores the previous model and thinking level unless you changed them.
+and commits the requested work locally. A disposable session uses the selected
+model at its lowest supported thinking level. The parent stays unchanged.
+Other Pi processes can still edit the same checkout; coordinate writers first.
 No push. No PR. No task-tracker ceremony required. Run `/reload` after changing
 extensions in a live session.
 
-For local Pi development, `just link-agent` links this repository directly to
-`$HOME/.pi/agent`. This is the actual cupboard, not a showroom copy.
-
-**Do not run this until the staged configuration has been reviewed and the
-live-session switch is intentional.** Set `PI_AGENT_DIR` to override the
-destination.
+Use `/outside-in`, `/implement-step`, `/implement-coach`, `/test-step` and
+`/document` for individual increments. `/todos` and the outside-in workflow
+skill support longer design and build tasks. `/parley review` starts an
+editor review; `/parley` starts editor-driven implementation.
 
 ## Editor snippets
 
@@ -129,7 +156,7 @@ destination.
 autocomplete hook. It preserves the existing editor component, including
 `prompt-editor`, and only takes over navigation while a snippet session is active.
 
-Edit `~/.pi/agent/snippets.json` (included here as an empty object):
+Edit `~/.pi/agent/snippets.json`. Example definitions:
 
 ```json
 {
@@ -168,5 +195,9 @@ single-use, with no linked values, recursive expansion, or transformations.
 
 ## Development
 
-Run `npm test` for the test suite. The commit extension tests use temporary real
-repositories and require Git and jj on `PATH`; no model credentials are needed.
+Run `just test-install` for the isolated installer checks and `npm test` for
+the suites under `tests/`. Commit tests need Git and jj. Rex tests run on a
+private server when `rex` is on `PATH`. `PI_SUBAGENT_SMOKE=1 npm test` also
+exercises installed FFF, unified-edit and Zig (`zig` on `PATH`). No model
+credentials are needed. When upgrading Pi, align both SDK pins in `package.json`
+with `pi --version` and rerun these checks.

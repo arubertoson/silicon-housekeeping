@@ -27,6 +27,10 @@ dist/
 # Local runtime state and external checkouts
 git/
 tmux-subagents/
+tmux-subagents.sock
+/tmp/
+/cached-compaction.jsonl
+/mcp-auth.json
 models-store.json
 modes.json
 !config/modes.json

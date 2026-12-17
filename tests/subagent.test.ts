@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { AgentSession, createAgentSession, createCodemodeExtension, createMcpExtension, createToolSearchExtension, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type CreateAgentSessionOptions } from "@earendil-works/pi-coding-agent";
+import { AgentSession, createAgentSession, createCodemodeExtension, createMcpExtension, createToolSearchExtension, DefaultResourceLoader, getAgentDir, ModelRegistry, ModelRuntime, SessionManager, SettingsManager, type CreateAgentSessionOptions } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
@@ -32,6 +32,7 @@ vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
 	};
 });
 
+const installedAgentDir = getAgentDir();
 let root: string;
 let cwd: string;
 let agentDir: string;
@@ -181,7 +182,8 @@ describe("child configuration through the installed Pi SDK", () => {
 			getActiveTools: () => [...base.session.getActiveToolNames(), "subagent"],
 		});
 		await definition.execute("call", { tasks: ["no recursion"] }, undefined, undefined, {
-			cwd, model, isProjectTrusted: () => true, sessionManager: { getSessionFile: () => undefined },
+			cwd, model, modelRegistry: new ModelRegistry(base.session.modelRuntime),
+			isProjectTrusted: () => true, sessionManager: { getSessionFile: () => undefined },
 		} as unknown as ExtensionToolContext);
 		expect(snapshots.get("no recursion")?.tools).toEqual(["bash", "extra", "read"]);
 	});
@@ -191,7 +193,7 @@ describe("child configuration through the installed Pi SDK", () => {
 		const context = {
 			cwd,
 			model,
-			modelRegistry: {},
+			modelRegistry: new ModelRegistry(base.session.modelRuntime),
 			isProjectTrusted: () => true,
 			sessionManager: {
 				getSessionFile: () => undefined,
@@ -356,7 +358,9 @@ it("uses an explicit model instead of the parent model and removes mode from the
 	const selected = { ...model, id: "explicit-offline-model" };
 	await definition.execute("call", { tasks: ["explicit model"], model: `${selected.provider}/${selected.id}` }, undefined, undefined, {
 		cwd, model, isProjectTrusted: () => true,
-		modelRegistry: { find: (provider: string, id: string) => provider === selected.provider && id === selected.id ? selected : undefined },
+		modelRegistry: Object.assign(new ModelRegistry(base.session.modelRuntime), {
+			find: (provider: string, id: string) => provider === selected.provider && id === selected.id ? selected : undefined,
+		}),
 		sessionManager: { getSessionFile: () => undefined },
 	} as unknown as ExtensionToolContext);
 	expect(snapshots.get("explicit model")?.model).toBe(selected.id);
@@ -399,10 +403,10 @@ async function parentSetup(options: {
 	settingsManager.setProjectTrusted(true);
 	const resourceLoader = new DefaultResourceLoader({
 		cwd, agentDir, settingsManager, noExtensions: true,
-		additionalExtensionPaths: [...(options.paths ?? [extension]), "builtin:codemode", "builtin:tool_search", ...(options.mcp ? ["builtin:mcp"] : [])],
+		additionalExtensionPaths: [...(options.paths ?? [extension]), "builtin:codemode", "builtin:tool-search", ...(options.mcp ? ["builtin:mcp"] : [])],
 		extensionFactories: [
 			{ name: "codemode", factory: createCodemodeExtension(), builtin: true },
-			{ name: "tool_search", factory: createToolSearchExtension(), builtin: true },
+			{ name: "tool-search", factory: createToolSearchExtension(), builtin: true },
 			...(options.mcp ? [{ name: "mcp", factory: createMcpExtension(), builtin: true }] : []),
 			(pi) => {
 				registeredServers = () => pi.getMcpServers();
@@ -625,7 +629,7 @@ describe("session-derived child capabilities", () => {
 		const definition = await registeredTool({ ...parent.api, getAllTools });
 		try {
 			await definition.execute("batch", { tasks: ["sibling a", "sibling b"] }, undefined, undefined, {
-				cwd, model, isProjectTrusted: () => true,
+				cwd, model, modelRegistry: new ModelRegistry(parent.session.modelRuntime), isProjectTrusted: () => true,
 				sessionManager: { getSessionFile: () => undefined },
 			} as unknown as ExtensionToolContext);
 			expect(getAllTools).toHaveBeenCalledOnce();
@@ -703,7 +707,7 @@ it.runIf(process.env.PI_SUBAGENT_SMOKE === "1")("smoke-tests installed FFF, Zig-
 	const configured = JSON.parse(readFileSync(resolve("settings.json"), "utf8"));
 	const editing = configured.extensions.find((path: string) => path.endsWith("/unified-edit.ts"));
 	expect(editing).toBeTruthy();
-	const paths = [resolve("npm/node_modules/@ff-labs/pi-fff/src/index.ts"), resolve("extensions/zig-stdlib-search.ts"), editing];
+	const paths = [join(installedAgentDir, "npm/node_modules/@ff-labs/pi-fff/src/index.ts"), resolve("extensions/zig-stdlib-search.ts"), editing];
 	const parent = await parentSetup({
 		paths, active: ["read", "ffgrep", "fffind", "edit", "zig-stdlib-search", "codemode"],
 		settings: { ...configured, packages: [], extensions: [] },

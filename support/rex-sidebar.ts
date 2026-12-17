@@ -66,8 +66,10 @@ function stack(node: Node, resizes: Resize[]): string[] {
 	return [...top, ...bottom];
 }
 
+export const CANVAS_LABEL = "Pi · Discussion canvas";
+
 /** Validate the implicit window lookup against REX_BLOCK before trusting its session or layout. */
-export function planLaunch(window: Record<string, unknown>, pane: string, tab: boolean) {
+function inspectLayout(window: Record<string, unknown>, pane: string) {
 	const { session_id: session, layers } = window;
 	if (typeof session !== "string" || !/^session:[\w-]+$/.test(session) || !Array.isArray(layers)) {
 		throw new Error("Cannot verify the invoking Rex window.");
@@ -76,7 +78,29 @@ export function planLaunch(window: Record<string, unknown>, pane: string, tab: b
 	const blocks = new Set<string>();
 	const root = parseLayout(tiled?.layout, blocks);
 	if (!blocks.has(pane)) throw new Error("Cannot find the invoking Rex block in the tiled layout.");
+	const sidebar = Array.isArray(tiled?.blocks) && tiled.blocks.find((block: unknown) =>
+		isRecord(block) && block.label === CANVAS_LABEL);
+	return { session, root, canvas: sidebar?.block_id };
+}
+
+/** Wrap the full agent layout rather than taking a row in its sidebar. */
+export function planCanvas(window: Record<string, unknown>, pane: string) {
+	const { session, root, canvas } = inspectLayout(window, pane);
+	if (canvas) return;
+	return { session, anchor: root.id };
+}
+
+export function planLaunch(window: Record<string, unknown>, pane: string, tab: boolean) {
+	const layout = inspectLayout(window, pane);
+	const { session, canvas } = layout;
 	if (tab) return { session };
+	let root = layout.root;
+	if (canvas) {
+		if (!("direction" in root) || root.direction !== "horizontal" || root.after.id !== canvas || pane === canvas) {
+			throw new Error(incompatible);
+		}
+		root = root.before;
+	}
 
 	const { sidebarWidth, maxSidebarPanes } = settings();
 	const resizes: Resize[] = [];

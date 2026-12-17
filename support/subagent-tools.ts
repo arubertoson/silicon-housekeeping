@@ -11,7 +11,6 @@ import {
 	type ToolInfo,
 } from "@earendil-works/pi-coding-agent";
 
-// Settings is not re-exported from the package root in Pi 1.4.0.
 type Settings = ReturnType<ExtensionAPI["getSettings"]>;
 
 // Reachability functions belong to the extension instance, just like execute handlers.
@@ -48,7 +47,7 @@ export function captureSubagentTools(pi: ExtensionAPI, projectTrusted: boolean, 
 
 const BUILTIN_FACTORIES = {
 	codemode: createCodemodeExtension,
-	tool_search: createToolSearchExtension,
+	"tool-search": createToolSearchExtension,
 	mcp: createMcpExtension,
 };
 const CORE_TOOLS = new Set(["read", "bash", "edit", "write", "grep", "find", "ls", "powershell"]);

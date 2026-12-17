@@ -11,10 +11,10 @@ This repository is the canonical home for configuration and tools I author or ac
 
 ## Layout
 
-- `extensions/`, `skills/`, and `commands/` contain reusable internal assets.
+- `extensions/`, `skills/`, and `prompts/` contain reusable internal assets.
 - `support/` contains shared implementation code used by those assets.
 - `tests/` contains all tests. Do not place tests in `extensions/` or alongside reusable source assets.
-- This repository can be linked directly to `~/.pi/agent`; reusable assets and Pi runtime configuration therefore live at the repository root. Do not put credentials, sessions, trust state, logs, package caches, or installed dependencies in the canonical source tree.
+- `just install` links allowlisted assets into a real `~/.pi/agent` directory. Do not link the repository itself or put credentials, sessions, trust state, logs, package caches, or installed dependencies in the canonical source tree.
 - `projects/pi-mono/.pi/` holds Pi-mono-specific project configuration; it is not linked into the global agent directory by default. External skills remain outside this tree.
 
 Preserve provenance and project scope when organizing assets. Do not silently turn project-local configuration into global configuration.

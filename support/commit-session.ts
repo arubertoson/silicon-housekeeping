@@ -50,7 +50,7 @@ export async function createCommitSession(
 	options.signal?.throwIfAborted();
 	const builtinFactories = {
 		codemode: createCodemodeExtension,
-		tool_search: createToolSearchExtension,
+		"tool-search": createToolSearchExtension,
 		mcp: createMcpExtension,
 	};
 	const sources = new Set([
@@ -130,6 +130,8 @@ export async function createCommitSession(
 		options.signal?.throwIfAborted();
 		session.setThinkingLevel("off");
 		lowestThinking = session.thinkingLevel;
+		// Reset first: Pi keeps the relative order of tools that stay active.
+		session.setActiveToolsByName([]);
 		session.setActiveToolsByName(activeTools);
 		const reconstructed = session.getAllTools();
 		if (!isDeepStrictEqual(activeTools, session.getActiveToolNames()) ||

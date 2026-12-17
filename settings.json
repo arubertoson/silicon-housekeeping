@@ -5,15 +5,11 @@
     "+codemode",
     "+zig-stdlib-search"
   ],
-  "hideThinkingBlock": true,
+  "hideThinkingBlock": false,
   "extensions": [
-    "/home/macke/dev/home/github.com/arubertoson/silicon-housekeeping/extensions/prompt-editor.ts",
-    "/home/macke/dev/home/github.com/arubertoson/silicon-housekeeping/extensions/zig-stdlib-search.ts",
     "/home/macke/dev/home/github.com/mitsuhiko/agent-stuff/extensions/whimsical.ts",
     "/home/macke/dev/home/github.com/mitsuhiko/agent-stuff/extensions/answer.ts",
     "/home/macke/dev/home/github.com/mitsuhiko/agent-stuff/extensions/unified-edit.ts",
-    "/home/macke/dev/home/github.com/arubertoson/silicon-housekeeping/extensions/split.ts",
-    "/home/macke/dev/home/github.com/arubertoson/silicon-housekeeping/extensions/todo-workflow.ts",
     "/home/macke/dev/home/github.com/mitsuhiko/agent-stuff/extensions/todos.ts"
   ],
   "packages": [

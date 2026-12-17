@@ -353,7 +353,9 @@ export default function(pi) {
 		const clone = await createCommitSession(p.api, ctx, { agentDir: p.agentDir });
 		try {
 			await clone.prompt("Create a local change");
-			expect(clone.getLastAssistantText()).toBeUndefined();
+			// Pi may return text from an earlier successful turn after a failed request.
+			expect(clone.messages.at(-1)).toMatchObject({ role: "assistant", stopReason: "error",
+				errorMessage: expect.stringContaining("Cannot reconstruct the effective parent system prompt") });
 			expect(p.requests).toHaveLength(0);
 		} finally { await disposeCommitSession(clone); }
 	});
