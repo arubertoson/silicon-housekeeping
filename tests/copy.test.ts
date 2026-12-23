@@ -334,6 +334,14 @@ describe("/copy", () => {
 });
 
 describe("/copy message", () => {
+	it("copies a visible thread return without hidden prompts or metadata", async () => {
+		const session = SessionManager.inMemory();
+		session.appendCustomMessageEntry("discussion-canvas.return", "#10 settled\nOpen: narrow panes", true);
+		session.appendCustomMessageEntry("discussion-canvas.handoff", "Internal request", false);
+		await command(session, [[enter]]).invoke("message");
+		expect(copied()).toBe("#10 settled\nOpen: narrow panes");
+	});
+
 	it("searches raw user and assistant text across the active branch without copying metadata", async () => {
 		const session = SessionManager.inMemory();
 		const root = user(session, "First user");
@@ -390,7 +398,7 @@ describe("/copy message", () => {
 		session.appendMessage({ role: "user", content: [{ type: "image", data: "opaque", mimeType: "image/png" }], timestamp });
 		const c = command(session);
 		await c.invoke("message");
-		expect(c.notify).toHaveBeenCalledWith("No user or assistant text on the active branch to copy", "warning");
+		expect(c.notify).toHaveBeenCalledWith("No messages on the active branch to copy", "warning");
 		expect(c.custom).not.toHaveBeenCalled();
 		expect(copyToClipboard).not.toHaveBeenCalled();
 	});

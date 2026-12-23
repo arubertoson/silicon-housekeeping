@@ -79,7 +79,8 @@ is uncertain, check `/inbox` before requesting another send.
 After `/threads handoff <id>`, run `/threads return` in the child to send a
 recap and unresolved threads to the launching Pi's `/inbox`. No active canvas
 is required. If the parent link is missing (including after reload) or delivery
-is unconfirmed, the report appears in chat for copying. Check `/inbox` before
+is unconfirmed, use `/copy message` and select **thread return** to copy the
+report from chat. Check `/inbox` before
 resending an uncertain report. Review and close the pane manually.
 
 Use `/send` to pick another live Pi on the same Rex server and compose a

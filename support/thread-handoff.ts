@@ -61,7 +61,7 @@ export function registerHandoff(pi: ExtensionAPI, current: () => Canvas | undefi
 				if (preparing && !signal?.aborted && session === ctx.sessionManager.getSessionId()) {
 					if (status === RECEIVED) ctx.ui.notify("Report received in the launching Pi's /inbox.", "info");
 					else {
-						ctx.ui.notify(`${status} Report available in chat.`, "warning");
+						ctx.ui.notify(`${status} Use /copy message and select the thread return.`, "warning");
 						pi.sendMessage({ customType: "discussion-canvas.return", display: true, content: report }, { triggerTurn: false });
 					}
 				}

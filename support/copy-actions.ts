@@ -68,16 +68,18 @@ export async function editLastAssistant(ctx: ExtensionCommandContext, configured
 export async function copyMessage(ctx: ExtensionCommandContext): Promise<void> {
 	// Snapshot raw recorded text on this branch, not rewritten or compacted context.
 	const messages = branchMessages(ctx.sessionManager.getBranch()).reverse().flatMap((entry) => {
-		if (entry.message.role !== "user" && entry.message.role !== "assistant") return [];
+		const message = entry.message;
+		const report = message.role === "custom" && message.display && message.customType === "discussion-canvas.return";
+		if (message.role !== "user" && message.role !== "assistant" && !report) return [];
 		const content = messageText(entry.message);
-		return content.trim() ? [{ ...entry, content }] : [];
+		return content.trim() ? [{ ...entry, content, label: report ? "thread return" : message.role }] : [];
 	});
 	if (!messages.length) {
-		ctx.ui.notify("No user or assistant text on the active branch to copy", "warning");
+		ctx.ui.notify("No messages on the active branch to copy", "warning");
 		return;
 	}
 	const items = messages.map((entry): CopyItem => {
-		const label = singleLine(`${entry.message.role} [${entry.id}] ${entry.timestamp}`);
+		const label = singleLine(`${entry.label} [${entry.id}] ${entry.timestamp}`);
 		return { value: entry.id, label, description: preview(entry.content), searchText: `${label} ${entry.content}`.toLowerCase() };
 	});
 	const selected = await pickCopyItem(ctx, "Copy message — active branch (newest first)", items, "No matching messages");

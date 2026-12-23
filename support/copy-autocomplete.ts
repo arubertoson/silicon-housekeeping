@@ -1,7 +1,7 @@
 import type { AutocompleteProvider } from "@earendil-works/pi-tui";
 
 const commands = [
-	{ value: "message", label: "message", description: "Search and copy a user or assistant message" },
+	{ value: "message", label: "message", description: "Copy a user message, assistant reply or thread return" },
 	{ value: "range", label: "range", description: "Copy an inclusive range from the active branch" },
 	{ value: "block", label: "block", description: "Copy a fence or blockquote from the last assistant message" },
 	{ value: "edit", label: "edit", description: "Open the last assistant response in your external editor" },
