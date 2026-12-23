@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import {
-	createAgentSession, DefaultResourceLoader, type ExtensionUIContext, ModelRuntime, SessionManager, SettingsManager,
+	createAgentSession, DefaultResourceLoader, type ExtensionUIContext, ModelRuntime, SessionManager, SettingsManager, type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { expect, it, onTestFinished, vi } from "vitest";
+import type { Component, TUI } from "@earendil-works/pi-tui";
 import { fileURLToPath } from "node:url";
 import { applyChanges, CANVAS_ENTRY, emptyCanvas } from "../support/canvas.ts";
 import { canvasPane } from "../support/canvas-pane.ts";
@@ -49,11 +50,17 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 			content: reason === "stop" ? [{ type: "text" as const, text: "Unexpected continuation" }] : [{
 				type: "toolCall", id: `update${prompts.length}`, name: handoff ? "handoff_thread" : "update_canvas",
 				arguments: handoff ? { brief: "Keep the compact strip." } : prompts.length === 1
-					? { add: ["Discovery"], focus: 1 } : { update: [{ id: 1, title: "Fork" }] },
+					? { add: ["Discovery"], focus: 1, reflection: "A connection", recommendation: "Try this" }
+					: { update: [{ id: 1, title: "Fork" }] },
 			}], timestamp: Date.now(), usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 		} });
 		return stream;
+	};
+	let widget: Component | undefined;
+	const setWidget = (_key: string, factory: Parameters<ExtensionUIContext["setWidget"]>[1]) => {
+		const theme = { fg: (_color: string, text: string) => text } as Theme;
+		widget = factory?.({} as TUI, theme);
 	};
 	async function open(manager: SessionManager) {
 		const settingsManager = SettingsManager.inMemory({ retry: { enabled: false }, cacheWarming: "off" });
@@ -77,7 +84,8 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 			await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 			session.dispose();
 		});
-		await session.bindExtensions({ mode: "tui", uiContext: { notify: vi.fn() } as Partial<ExtensionUIContext> as ExtensionUIContext });
+		const uiContext = { notify: vi.fn(), setWidget } as Partial<ExtensionUIContext>;
+		await session.bindExtensions({ mode: "tui", uiContext: uiContext as ExtensionUIContext });
 		return session;
 	}
 	const manager = SessionManager.create(root, join(root, "sessions"));
@@ -94,9 +102,18 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 	const branch = SessionManager.open(file!);
 	const kept = branch.appendMessage({ role: "user", content: "Keep the focus", timestamp: 2 });
 	branch.appendCompaction("Previous discussion", kept, 5000);
+	vi.stubEnv("REX_BLOCK", undefined);
 	const fork = await open(SessionManager.open(file!));
 	expect(fork.getActiveToolNames()).toContain("update_canvas");
+	const runner = fork.extensionRunner;
+	await runner.getShortcuts({}).get("alt+c")!.handler(runner.createContext());
+	expect(widget?.render(60)).toEqual([expect.stringContaining("Threads"), "▶ 1  Discovery"]);
+	expect(widget?.handleInput).toBeUndefined();
 	await fork.prompt("Refine 1");
+	expect(widget?.render(60).join("\n")).toContain("▶ 1  Fork");
+	await fork.prompt("/threads");
+	expect(widget).toBeUndefined();
+	vi.stubEnv("REX_BLOCK", "block:offline");
 	expect(prompts).toHaveLength(2);
 	expect(prompts[1].match(/current canvas is reference/g)).toHaveLength(1);
 	expect(prompts[1]).toContain('\\"nextId\\":2');
