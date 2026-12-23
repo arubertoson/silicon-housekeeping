@@ -19,12 +19,20 @@ function canvasHeader(title: string, width: number, theme: Theme) {
 	return theme.fg("dim", prefix) + theme.fg("accent", label) + theme.fg("dim", ` ${rule}${hint}`);
 }
 
+function summaryLine(summary: string, prefix: string, width: number, theme: Theme) {
+	const indent = visibleWidth(prefix);
+	const padding = width - indent >= 12 ? " ".repeat(indent) : "";
+	return theme.fg("muted", truncateToWidth(padding + plain(summary), width));
+}
+
 function expandedLines(canvas: Canvas, width: number, theme: Theme) {
 	const lines = [canvasHeader("Threads", width, theme)];
 	for (const item of canvas.threads) {
 		const focus = item.id === canvas.focus;
-		const title = `${focus ? "▶" : " "} ${item.id}  ${plain(item.title)}`;
+		const prefix = `${focus ? "▶" : " "} ${item.id}  `;
+		const title = prefix + plain(item.title);
 		for (const line of wrapTextWithAnsi(title, width)) lines.push(theme.fg(focus ? "accent" : "text", line));
+		if (item.summary) lines.push(summaryLine(item.summary, prefix, width, theme));
 	}
 	return lines.map(line => truncateToWidth(line, width));
 }
@@ -45,10 +53,11 @@ export function canvasStrip(ctx: ExtensionContext, block: string | undefined, in
 			render(width) {
 				if (expanded) return expandedLines(canvas, width, theme);
 				const thread = canvas.threads.find(item => item.id === canvas.focus);
-				const title = thread ? `▶ ${thread.id}  ${plain(thread.title)}` : `Canvas · ${canvas.threads.length} threads`;
-				const detail = captured || canvas.reflection || canvas.recommendation;
-				return [canvasHeader(title, width, theme),
-					theme.fg("muted", truncateToWidth(plain(detail), width))];
+				const prefix = thread ? `▶ ${thread.id}  ` : "";
+				const title = thread ? prefix + plain(thread.title) : `Canvas · ${canvas.threads.length} threads`;
+				const detail = captured || thread?.summary || canvas.reflection || canvas.recommendation;
+				const align = !captured && thread?.summary ? `── ${prefix}` : "";
+				return [canvasHeader(title, width, theme), summaryLine(detail, align, width, theme)];
 			},
 		}));
 	}

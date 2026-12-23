@@ -4,7 +4,11 @@ import { Value } from "typebox/value";
 const id = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 const title = Type.String({ minLength: 1, maxLength: 160, pattern: "\\S" });
 const prose = Type.String({ maxLength: 800 });
-const thread = Type.Object({ id, title }, { additionalProperties: false });
+const summary = Type.String({ minLength: 1, maxLength: 160, pattern: "\\S", description: "One short line about where the discussion left off." });
+const thread = Type.Object({ id, title, summary: Type.Optional(summary) }, { additionalProperties: false });
+const addition = Type.Object({ title, summary }, { additionalProperties: false });
+const revision = Type.Object({ id, title: Type.Optional(title), summary: Type.Optional(summary) },
+	{ additionalProperties: false, minProperties: 2 });
 const snapshot = Type.Object({
 	nextId: id, threads: Type.Array(thread), focus: Type.Optional(id), reflection: prose, recommendation: prose,
 }, { additionalProperties: false });
@@ -15,8 +19,8 @@ export const CANVAS_ENTRY = "discussion-canvas.v1";
 
 /** One atomic edit. Omitting a field leaves it alone. */
 export const canvasChanges = Type.Object({
-	add: Type.Optional(Type.Array(title, { description: "New titles, numbered consecutively from nextId." })),
-	update: Type.Optional(Type.Array(thread)),
+	add: Type.Optional(Type.Array(Type.Union([addition, title]), { description: "New threads with title and summary, numbered from nextId." })),
+	update: Type.Optional(Type.Array(revision)),
 	merge: Type.Optional(Type.Array(Type.Object({ from: id, into: id }, { additionalProperties: false }))),
 	remove: Type.Optional(Type.Array(id)),
 	focus: Type.Optional(Type.Union([id, Type.Null()], { description: "Thread number after edits, or null to clear." })),
@@ -45,8 +49,16 @@ export function applyChanges(current: Canvas, changes: Static<typeof canvasChang
 		if (!item) throw new Error(`Unknown thread ${number}.`);
 		return item;
 	};
-	for (const name of changes.add ?? []) next.threads.push({ id: next.nextId++, title: name.trim() });
-	for (const item of changes.update ?? []) find(item.id).title = item.title.trim();
+	for (const item of changes.add ?? []) {
+		const id = next.nextId++;
+		next.threads.push(typeof item === "string" ? { id, title: item.trim() }
+			: { id, title: item.title.trim(), summary: item.summary.trim() });
+	}
+	for (const item of changes.update ?? []) {
+		const target = find(item.id);
+		if (item.title !== undefined) target.title = item.title.trim();
+		if (item.summary !== undefined) target.summary = item.summary.trim();
+	}
 	for (const { from, into } of changes.merge ?? []) {
 		if (from === into) throw new Error("Cannot merge a thread into itself.");
 		find(into);

@@ -50,7 +50,8 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 			content: reason === "stop" ? [{ type: "text" as const, text: "Unexpected continuation" }] : [{
 				type: "toolCall", id: `update${prompts.length}`, name: handoff ? "handoff_thread" : "update_canvas",
 				arguments: handoff ? { brief: "Keep the compact strip." } : prompts.length === 1
-					? { add: ["Discovery"], focus: 1, reflection: "A connection", recommendation: "Try this" }
+					? { add: [{ title: "Discovery", summary: "Keep the\ncompact strip." }], focus: 1,
+						reflection: "A connection", recommendation: "Try this" }
 					: { update: [{ id: 1, title: "Fork" }] },
 			}], timestamp: Date.now(), usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2,
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
@@ -107,7 +108,7 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 	expect(fork.getActiveToolNames()).toContain("update_canvas");
 	const runner = fork.extensionRunner;
 	await runner.getShortcuts({}).get("alt+c")!.handler(runner.createContext());
-	expect(widget?.render(60)).toEqual([expect.stringContaining("Threads"), "▶ 1  Discovery"]);
+	expect(widget?.render(60)).toEqual([expect.stringContaining("Threads"), "▶ 1  Discovery", "     Keep the compact strip."]);
 	expect(widget?.handleInput).toBeUndefined();
 	await fork.prompt("Refine 1");
 	expect(widget?.render(60).join("\n")).toContain("▶ 1  Fork");
@@ -117,7 +118,7 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 	expect(prompts).toHaveLength(2);
 	expect(prompts[1].match(/current canvas is reference/g)).toHaveLength(1);
 	expect(prompts[1]).toContain('\\"nextId\\":2');
-	expect(latest(SessionManager.open(file!))).toMatchObject({ data: { threads: [{ title: "Fork" }] } });
+	expect(latest(SessionManager.open(file!))).toMatchObject({ data: { threads: [{ title: "Fork", summary: "Keep the\ncompact strip." }] } });
 	await fork.prompt("What changed?");
 	expect(prompts).toHaveLength(3);
 	// The prior request must remain an exact prefix, even after a canvas edit.
