@@ -73,7 +73,7 @@ export default function canvasExtension(pi: ExtensionAPI) {
 
 	const handoff = registerHandoff(pi, () => current);
 	pi.registerCommand("threads", {
-		description: "Start or toggle threads (Alt+C). /threads handoff <id> opens a fresh discussion. /threads sidebar opens the Rex view.",
+		description: "Start or toggle threads (Alt+C). /threads handoff <id> opens a discussion; /threads return reports back. /threads sidebar opens the Rex view.",
 		getArgumentCompletions(prefix) {
 			const input = prefix.trimStart();
 			const handoff = /^handoff\s+(.*)$/.exec(input);
@@ -85,15 +85,18 @@ export default function canvasExtension(pi: ExtensionAPI) {
 			}
 			return [
 				{ value: "handoff ", label: "handoff", description: "Choose a thread for a fresh discussion" },
+				{ value: "return", label: "return", description: "Send a recap and open threads to the launching Pi" },
 				{ value: "sidebar", label: "sidebar", description: "Open the shared Rex sidebar" },
 			].filter(item => item.label.startsWith(input));
 		},
 		async handler(args, ctx) {
 			const sidebar = args.trim() === "sidebar";
 			const match = /^handoff\s+([1-9]\d*)$/.exec(args.trim());
-			if (args.trim() && !sidebar && !match) return ctx.ui.notify("Usage: /threads [sidebar | handoff <id>]", "warning");
+			const returning = args.trim() === "return";
+			if (args.trim() && !sidebar && !match && !returning) return ctx.ui.notify("Usage: /threads [sidebar | handoff <id> | return]", "warning");
 			if (strip && !args.trim()) return strip.toggle();
 			if (!ctx.isIdle()) return ctx.ui.notify("Wait for the current turn to finish.", "warning");
+			if (returning) return handoff("return", ctx);
 			const block = process.env.REX_BLOCK;
 			if (ctx.mode !== "tui" || !block) return ctx.ui.notify("/threads requires interactive Pi inside Rex.", "warning");
 			if (match) return handoff(Number(match[1]), ctx);

@@ -43,7 +43,7 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 	runtime.streamSimple = (model, context) => {
 		prompts.push(JSON.stringify(context.messages));
 		const stream = createAssistantMessageEventStream();
-		const handoff = prompts.length === 4;
+		const handoff = prompts.length === 4 || prompts.length === 5;
 		const reason = prompts.length <= 2 || handoff ? "toolUse" : "stop";
 		stream.push({ type: "done", reason, message: {
 			role: "assistant", api: model.api, provider: model.provider, model: model.id, stopReason: reason,
@@ -141,6 +141,18 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 	expect(launches[0].prompt).not.toContain("Previous discussion");
 	expect(latest(SessionManager.open(file!))).toEqual(source);
 	expect(fork.getActiveToolNames()).not.toContain("handoff_thread");
+	// A fresh child need not have started a canvas. Without a parent link the report stays visible.
+	const child = SessionManager.inMemory(root);
+	child.appendMessage({ role: "user", content: launches[0].prompt!, timestamp: 5 });
+	const leaf = await open(child);
+	await leaf.prompt("/threads return");
+	await vi.waitFor(() => expect(leaf.isStreaming).toBe(false));
+	expect(prompts).toHaveLength(5);
+	expect(child.getBranch()).toContainEqual(expect.objectContaining({
+		type: "custom_message", display: true, content: "Keep the compact strip.",
+	}));
+	expect(launches).toHaveLength(1);
+	expect(leaf.getActiveToolNames()).not.toContain("handoff_thread");
 	expect(latest(manager)).toMatchObject({ data: { threads: [{ title: "Discovery" }] } });
 });
 

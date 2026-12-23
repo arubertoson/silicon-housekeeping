@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { listPeers, RECEIVED, receiveMail, sendMail, takeParent } from "../support/agent-mail.ts";
+import { listPeers, RECEIVED, receiveMail, RETURN_CHANNEL, sendMail, takeParent } from "../support/agent-mail.ts";
 import { backgroundName, PARENT_CHANNEL } from "../support/split.ts";
 
 function shortId(address: string) {
@@ -39,6 +39,7 @@ export default function inbox(pi: ExtensionAPI) {
 	let bridge: ReturnType<typeof receiveMail> | undefined;
 	const reports: string[] = [];
 	let session: string | undefined;
+	let launcher: string | undefined;
 	function current(ctx: ExtensionContext) {
 		return session !== undefined && session === ctx.sessionManager.getSessionId();
 	}
@@ -49,6 +50,7 @@ export default function inbox(pi: ExtensionAPI) {
 		if (ctx.mode !== "tui" || !process.env.REX_BLOCK) return;
 		session = ctx.sessionManager.getSessionId();
 		const parent = event.reason === "startup" ? takeParent() : undefined;
+		launcher = parent;
 		const marker = process.env.PI_AGENT_LAUNCH;
 		delete process.env.PI_AGENT_LAUNCH;
 		const launch = parent && marker && /^[a-f0-9-]{36}$/.test(marker) ? marker : undefined;
@@ -96,8 +98,12 @@ export default function inbox(pi: ExtensionAPI) {
 	});
 	pi.on("session_shutdown", () => {
 		session = undefined;
+		launcher = undefined;
 		bridge?.close();
 		reports.length = 0;
+	});
+	pi.events.on(RETURN_CHANNEL, receive => {
+		if (typeof receive === "function" && launcher && session) receive(session, launcher);
 	});
 	pi.events.on(PARENT_CHANNEL, (receive) => {
 		if (typeof receive === "function" && bridge?.address) receive(session, bridge.address);

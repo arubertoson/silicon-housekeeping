@@ -1,3 +1,4 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -118,6 +119,23 @@ export function receiveMail(identity: () => Identity, enqueue: (message: string)
 		}
 	});
 	return { close, get address() { return address; } };
+}
+
+/** Launch-only return address, not the current Pi's own registration. */
+export const RETURN_CHANNEL = "silicon-housekeeping:launching-inbox";
+
+/** Send only to the launcher of this conversation, never a peer selected by name. */
+export async function sendToLauncher(pi: ExtensionAPI, session: string, report: string, signal?: AbortSignal) {
+	let parent: string | undefined;
+	pi.events.emit(RETURN_CHANNEL, (owner: string, address: string) => {
+		if (owner === session) parent = address;
+	});
+	if (!parent) return "No launching Pi address.";
+	try {
+		return await sendMail(parent, report, signal);
+	} catch (error) {
+		return error instanceof Error ? error.message : String(error);
+	}
 }
 
 export const RECEIVED = "Received in recipient inbox for review.";
