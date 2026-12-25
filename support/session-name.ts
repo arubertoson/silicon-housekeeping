@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { CANVAS_ENTRY, readCanvas } from "./canvas.ts";
+import { THREADS_ENTRY, readThreads } from "./threads.ts";
 
 /** Workflows suggest titles; the naming extension owns precedence and persistence. */
 export const NAME_HINT = "silicon-housekeeping:session-name";
@@ -47,8 +47,8 @@ export function nameSession(pi: ExtensionAPI, ctx: ExtensionContext, text: strin
 /** Use visible discussion text, never tool payloads, thinking or the full transcript. */
 export function snapshot(ctx: ExtensionContext) {
 	const branch = ctx.sessionManager.getBranch();
-	const canvas = branch.findLast(entry => entry.type === "custom" && entry.customType === CANVAS_ENTRY);
-	const threads = canvas?.type === "custom" ? readCanvas(canvas.data).threads : [];
+	const state = branch.findLast(entry => entry.type === "custom" && entry.customType === THREADS_ENTRY);
+	const threads = state?.type === "custom" ? readThreads(state.data).threads : [];
 	const recent: string[] = [];
 	let opening = "";
 	for (const entry of branch) {

@@ -14,11 +14,11 @@ const snapshot = Type.Object({
 }, { additionalProperties: false });
 
 /** A branch-local snapshot. Only the extension assigns thread numbers. */
-export type Canvas = Static<typeof snapshot>;
-export const CANVAS_ENTRY = "discussion-canvas.v1";
+export type Threads = Static<typeof snapshot>;
+export const THREADS_ENTRY = "discussion-threads.v1";
 
 /** One atomic edit. Omitting a field leaves it alone. */
-export const canvasChanges = Type.Object({
+export const threadChanges = Type.Object({
 	add: Type.Optional(Type.Array(Type.Union([addition, title]), { description: "New threads with title and summary, numbered from nextId." })),
 	update: Type.Optional(Type.Array(revision)),
 	merge: Type.Optional(Type.Array(Type.Object({ from: id, into: id }, { additionalProperties: false }))),
@@ -28,21 +28,21 @@ export const canvasChanges = Type.Object({
 	recommendation: Type.Optional(prose),
 }, { additionalProperties: false, minProperties: 1 });
 
-export function emptyCanvas(): Canvas {
+export function emptyThreads(): Threads {
 	return { nextId: 1, threads: [], reflection: "", recommendation: "" };
 }
 
 /** Reject corrupt snapshots rather than silently rolling back to an older version. */
-export function readCanvas(value: unknown): Canvas {
-	if (!Value.Check(snapshot, value)) throw new Error("Invalid canvas snapshot.");
+export function readThreads(value: unknown): Threads {
+	if (!Value.Check(snapshot, value)) throw new Error("Invalid thread snapshot.");
 	const ids = new Set(value.threads.map(item => item.id));
 	if (ids.size !== value.threads.length || value.threads.some(item => item.id >= value.nextId) ||
-		(value.focus !== undefined && !ids.has(value.focus))) throw new Error("Invalid canvas thread numbers.");
+		(value.focus !== undefined && !ids.has(value.focus))) throw new Error("Invalid thread numbers.");
 	return value;
 }
 
-export function applyChanges(current: Canvas, changes: Static<typeof canvasChanges>): Canvas {
-	if (!Value.Check(canvasChanges, changes)) throw new Error("Invalid canvas update.");
+export function applyChanges(current: Threads, changes: Static<typeof threadChanges>): Threads {
+	if (!Value.Check(threadChanges, changes)) throw new Error("Invalid thread update.");
 	const next = structuredClone(current);
 	const find = (number: number) => {
 		const item = next.threads.find(candidate => candidate.id === number);
@@ -73,5 +73,5 @@ export function applyChanges(current: Canvas, changes: Static<typeof canvasChang
 	else if (changes.focus !== undefined) next.focus = find(changes.focus).id;
 	if (changes.reflection !== undefined) next.reflection = changes.reflection.trim();
 	if (changes.recommendation !== undefined) next.recommendation = changes.recommendation.trim();
-	return readCanvas(next);
+	return readThreads(next);
 }

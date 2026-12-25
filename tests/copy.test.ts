@@ -273,8 +273,8 @@ describe("/copy", () => {
 describe("/copy message", () => {
 	it("copies a visible thread return without hidden prompts or metadata", async () => {
 		const session = SessionManager.inMemory();
-		session.appendCustomMessageEntry("discussion-canvas.return", "#10 settled\nOpen: narrow panes", true);
-		session.appendCustomMessageEntry("discussion-canvas.handoff", "Internal request", false);
+		session.appendCustomMessageEntry("discussion-threads.return", "#10 settled\nOpen: narrow panes", true);
+		session.appendCustomMessageEntry("discussion-threads.handoff", "Internal request", false);
 		await command(session, [[enter]]).invoke("message");
 		expect(copied()).toBe("#10 settled\nOpen: narrow panes");
 	});

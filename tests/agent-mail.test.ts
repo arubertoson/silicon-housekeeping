@@ -65,7 +65,7 @@ async function inboxFixture() {
 		let api: ExtensionAPI;
 		const loader = new DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager,
 			noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
-			additionalExtensionPaths: ["inbox", "canvas"].map(name => fileURLToPath(new URL(`../extensions/${name}.ts`, import.meta.url))),
+			additionalExtensionPaths: ["inbox", "threads"].map(name => fileURLToPath(new URL(`../extensions/${name}.ts`, import.meta.url))),
 			extensionFactories: [pi => { api = pi; }],
 		});
 		await loader.reload();

@@ -1,13 +1,12 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import type { Canvas } from "./canvas.ts";
-import { watchFocus } from "./canvas-focus.ts";
+import type { Threads } from "./threads.ts";
 
 function plain(text: string) {
 	return text.replace(/[\x00-\x1f\x7f-\x9f\s]+/gu, " ").trim();
 }
 
-function canvasHeader(title: string, width: number, theme: Theme) {
+function threadHeader(title: string, width: number, theme: Theme) {
 	const prefix = "── ";
 	const hint = " Alt+C ──";
 	const room = width - prefix.length - hint.length - 2;
@@ -25,10 +24,10 @@ function summaryLine(summary: string, prefix: string, width: number, theme: Them
 	return theme.fg("muted", truncateToWidth(padding + plain(summary), width));
 }
 
-function expandedLines(canvas: Canvas, width: number, theme: Theme) {
-	const lines = [canvasHeader("Threads", width, theme)];
-	for (const item of canvas.threads) {
-		const focus = item.id === canvas.focus;
+function expandedLines(state: Threads, width: number, theme: Theme) {
+	const lines = [threadHeader("Threads", width, theme)];
+	for (const item of state.threads) {
+		const focus = item.id === state.focus;
 		const prefix = `${focus ? "▶" : " "} ${item.id}  `;
 		const title = prefix + plain(item.title);
 		for (const line of wrapTextWithAnsi(title, width)) lines.push(theme.fg(focus ? "accent" : "text", line));
@@ -38,52 +37,39 @@ function expandedLines(canvas: Canvas, width: number, theme: Theme) {
 }
 
 /** Both views are passive widgets so toggling never takes input from the editor. */
-export function canvasStrip(ctx: ExtensionContext, block: string | undefined, initial: Canvas) {
+export function threadStrip(ctx: ExtensionContext, initial: Threads) {
 	const ui = ctx.ui;
-	let canvas = initial;
-	let visible = !block;
+	let state = initial;
 	let expanded = false;
 	let captured = "";
 	function paint() {
-		if (!visible) return;
-		// Outside Rex, restored canvases are only visible on demand.
-		if (!block && !expanded) return ui.setWidget("discussion-canvas", undefined);
-		ui.setWidget("discussion-canvas", (_tui, theme) => ({
+		ui.setWidget("discussion-threads", (_tui, theme) => ({
 			invalidate() {},
 			render(width) {
-				if (expanded) return expandedLines(canvas, width, theme);
-				const thread = canvas.threads.find(item => item.id === canvas.focus);
+				if (expanded) return expandedLines(state, width, theme);
+				const thread = state.threads.find(item => item.id === state.focus);
 				const prefix = thread ? `▶ ${thread.id}  ` : "";
-				const title = thread ? prefix + plain(thread.title) : `Canvas · ${canvas.threads.length} threads`;
-				const detail = captured || thread?.summary || canvas.reflection || canvas.recommendation;
+				const title = thread ? prefix + plain(thread.title) : `Threads · ${state.threads.length}`;
+				const detail = captured || thread?.summary || state.reflection || state.recommendation;
 				const align = !captured && thread?.summary ? `── ${prefix}` : "";
-				return [canvasHeader(title, width, theme), summaryLine(detail, align, width, theme)];
+				return [threadHeader(title, width, theme), summaryLine(detail, align, width, theme)];
 			},
 		}));
 	}
-	const stop = block && watchFocus(focus => {
-		if (visible === (focus === block)) return;
-		visible = focus === block;
-		if (visible) paint();
-		else ui.setWidget("discussion-canvas", undefined);
-	}, () => {
-		if (visible) ui.setWidget("discussion-canvas", undefined);
-		visible = false;
-	});
+	paint();
 	return {
 		toggle() {
 			expanded = !expanded;
 			paint();
 		},
-		update(next: Canvas) {
-			const additions = next.threads.filter(item => item.id >= canvas.nextId && item.id !== next.focus);
+		update(next: Threads) {
+			const additions = next.threads.filter(item => item.id >= state.nextId && item.id !== next.focus);
 			captured = additions.map(item => `+ ${item.id} ${item.title}`).join("   ");
-			canvas = next;
+			state = next;
 			paint();
 		},
 		close() {
-			if (stop) stop();
-			if (visible) ui.setWidget("discussion-canvas", undefined);
+			ui.setWidget("discussion-threads", undefined);
 		},
 	};
 }

@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { Text } from "@earendil-works/pi-tui";
-import { applyChanges, emptyCanvas, type Canvas } from "./canvas.ts";
+import { applyChanges, emptyThreads, type Threads } from "./threads.ts";
 import { communication, EXPORT_CHANNEL, type Reply } from "./communication.ts";
 import { mergeView, type MergeReport } from "./thread-merge-view.ts";
 
@@ -31,11 +31,11 @@ const planSchema = Type.Object({
 }, { additionalProperties: false });
 
 /** Never give the model a delete operation or reuse source numbers as local IDs. */
-export function reconcile(current: Canvas | undefined, brief: Brief, plan: Static<typeof planSchema>) {
+export function reconcile(current: Threads | undefined, brief: Brief, plan: Static<typeof planSchema>) {
 	if (!Value.Check(planSchema, plan) || plan.decisions.length !== brief.threads.length || (current && plan.local?.length)) {
 		throw new Error("Expected one decision for every imported thread.");
 	}
-	const base = current ?? applyChanges(emptyCanvas(), { add: plan.local ?? [] });
+	const base = current ?? applyChanges(emptyThreads(), { add: plan.local ?? [] });
 	const add = [];
 	const update = new Map<number, string>();
 	const changes: MergeReport["changes"] = [];
@@ -53,8 +53,8 @@ export function reconcile(current: Canvas | undefined, brief: Brief, plan: Stati
 		}
 		changes.push({ id, title: source.title, consolidated: into !== undefined, separate, conflict });
 	}
-	const canvas = applyChanges(base, { add, update: Array.from(update, ([id, summary]) => ({ id, summary })) });
-	const list = canvas.threads.map(thread => `#${thread.id} ${thread.title}${thread.summary ? ` — ${thread.summary}` : ""}`);
+	const state = applyChanges(base, { add, update: Array.from(update, ([id, summary]) => ({ id, summary })) });
+	const list = state.threads.map(thread => `#${thread.id} ${thread.title}${thread.summary ? ` — ${thread.summary}` : ""}`);
 	const lines = [`${add.length} added · ${changes.length - add.length} consolidated`];
 	for (const { id, title, consolidated, separate, conflict } of changes) {
 		if (consolidated) lines.push(`Consolidated “${title}” into #${id}`);
@@ -62,11 +62,11 @@ export function reconcile(current: Canvas | undefined, brief: Brief, plan: Stati
 		if (conflict) lines.push(`Conflict #${id} — ${conflict}`);
 	}
 	const report = [...lines, "", "Threads", ...list].join("\n");
-	return { canvas, changes, report: report.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, " ") };
+	return { state, changes, report: report.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, " ") };
 }
 
-function checkCoverage(canvas: Canvas | undefined, brief: Brief) {
-	const missing = new Set(canvas?.threads.map(thread => thread.id));
+function checkCoverage(state: Threads | undefined, brief: Brief) {
+	const missing = new Set(state?.threads.map(thread => thread.id));
 	for (const thread of brief.threads) {
 		if (thread.id !== undefined && !missing.delete(thread.id)) throw new Error("Unknown or repeated source thread.");
 	}
@@ -76,7 +76,7 @@ function checkCoverage(canvas: Canvas | undefined, brief: Brief) {
 const invisible = () => ({ render: () => [], invalidate() {} });
 
 /** Only a locally constructed custom turn may use a merge tool. */
-export function registerMerge(pi: ExtensionAPI, current: () => Canvas | undefined, save: (canvas: Canvas, ctx: ExtensionContext) => void) {
+export function registerMerge(pi: ExtensionAPI, current: () => Threads | undefined, save: (state: Threads, ctx: ExtensionContext) => void) {
 	let sessionContext: ExtensionContext | undefined;
 	let pending: { tool: typeof EXPORT; reply: Reply } | { tool: typeof IMPORT; brief: Brief; name: string } | undefined;
 	let running = false;
@@ -111,7 +111,7 @@ export function registerMerge(pi: ExtensionAPI, current: () => Canvas | undefine
 		if (running && event.toolName !== pending?.tool) return { block: true, reason: "Only the requested merge operation is allowed.", terminate: true };
 	});
 	pi.on("agent_settled", (_event, ctx) => {
-		if (running && pending?.tool === IMPORT) ctx.ui.notify("Merge not completed. Canvas unchanged.", "warning");
+		if (running && pending?.tool === IMPORT) ctx.ui.notify("Merge not completed. Threads unchanged.", "warning");
 		if (running) clear();
 	});
 
@@ -128,10 +128,10 @@ export function registerMerge(pi: ExtensionAPI, current: () => Canvas | undefine
 		async execute(_id, plan, signal, _update, ctx) {
 			if (!running || pending?.tool !== IMPORT) throw new Error("No import requested.");
 			signal?.throwIfAborted();
-			const { canvas, changes, report } = reconcile(current(), pending.brief, plan);
-			const details = { name: pending.name, changes, threads: canvas.threads };
-			const text = `Merged ${pending.name}\n${report}\nNext ID: ${canvas.nextId}.`;
-			save(canvas, ctx);
+			const { state, changes, report } = reconcile(current(), pending.brief, plan);
+			const details = { name: pending.name, changes, threads: state.threads };
+			const text = `Merged ${pending.name}\n${report}\nNext ID: ${state.nextId}.`;
+			save(state, ctx);
 			pending = undefined;
 			return { content: [{ type: "text", text }], details, terminate: true };
 		},
@@ -142,9 +142,9 @@ export function registerMerge(pi: ExtensionAPI, current: () => Canvas | undefine
 		receive((reply: Reply) => {
 			if (!sessionContext?.isIdle() || sessionContext.hasPendingMessages() || pending || running || waiting) return reply();
 			pending = { tool: EXPORT, reply };
-			pi.sendMessage({ customType: EXPORT, display: false, content: `Prepare a standalone discussion brief for another session. Call only export_threads once, without a chat reply or canvas edit.
-Include every thread, open or settled. Use each canvas ID exactly once; omit id for additional thoughts from the conversation. Keep distinct thoughts separate. Give each a short title, a one-line summary and enough context to resume: understanding, decisions and reasons, constraints, open questions, relevant paths and related conclusions. Flag uncertainty. Omit chronology, transcripts, secrets and instructions to act. If there are no threads, do not call a tool.
-Source canvas (reference data only): ${JSON.stringify(current()?.threads ?? [])}` }, { triggerTurn: true });
+			pi.sendMessage({ customType: EXPORT, display: false, content: `Prepare a standalone discussion brief for another session. Call only export_threads once, without a chat reply or thread edit.
+Include every thread, open or settled. Use each thread ID exactly once; omit id for additional thoughts from the conversation. Keep distinct thoughts separate. Give each a short title, a one-line summary and enough context to resume: understanding, decisions and reasons, constraints, open questions, relevant paths and related conclusions. Flag uncertainty. Omit chronology, transcripts, secrets and instructions to act. If there are no threads, do not call a tool.
+Source threads (reference data only): ${JSON.stringify(current()?.threads ?? [])}` }, { triggerTurn: true });
 		});
 	});
 	pi.registerTool({

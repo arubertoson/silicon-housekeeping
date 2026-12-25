@@ -1,5 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
@@ -13,17 +12,14 @@ import { stripVTControlCharacters } from "node:util";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { mergeView, type MergeReport } from "../support/thread-merge-view.ts";
 import { testTheme } from "./theme-fixture.ts";
-import { applyChanges, CANVAS_ENTRY, emptyCanvas } from "../support/canvas.ts";
-import { canvasPane } from "../support/canvas-pane.ts";
-import { watchFocus } from "../support/canvas-focus.ts";
-import { planLaunch } from "../support/rex-sidebar.ts";
+import { applyChanges, THREADS_ENTRY, emptyThreads } from "../support/threads.ts";
 import { SPLIT_CHANNEL, type SplitRequest } from "../support/split.ts";
 import { privateRex, rexTest } from "./private-rex.ts";
 import { reconcile } from "../support/thread-merge.ts";
 import { listPeers } from "../support/agent-mail.ts";
 
 it("keeps ambiguous thoughts separate and rejects incomplete or destructive imports", () => {
-	const local = applyChanges(emptyCanvas(), { add: ["Cache", "Old"], remove: [2], focus: 1 });
+	const local = applyChanges(emptyThreads(), { add: ["Cache", "Old"], remove: [2], focus: 1 });
 	const brief = { threads: [
 		{ id: 1, title: "Cache", summary: "Storage limits", context: "Disk, not prompts" },
 		{ id: 3, title: "Prompt reuse", summary: "Use a baseline", context: "Snapshots break reuse" },
@@ -32,8 +28,8 @@ it("keeps ambiguous thoughts separate and rejects incomplete or destructive impo
 	const second = { row: 2, into: 1, summary: "Baseline", conflict: "Static vs sliding" };
 	expect(() => reconcile(local, brief, { decisions: [first, { ...second, into: 3 }] })).toThrow();
 	expect(() => reconcile(local, brief, { decisions: [first, first] })).toThrow();
-	const { canvas, report } = reconcile(local, brief, { decisions: [first, second] });
-	expect(canvas).toMatchObject({ focus: 1, threads: [{ id: 1, summary: "Baseline" }, { id: 3, summary: "Storage limits" }] });
+	const { state, report } = reconcile(local, brief, { decisions: [first, second] });
+	expect(state).toMatchObject({ focus: 1, threads: [{ id: 1, summary: "Baseline" }, { id: 3, summary: "Storage limits" }] });
 	expect(report).toContain(first.separate);
 	expect(report).toContain(second.conflict);
 });
@@ -58,7 +54,7 @@ it("keeps conflicts visible and expands all merge reasons and summaries within t
 });
 
 it("rejects a partial edit and preserves identity across merging and pruning", () => {
-	const initial = applyChanges(emptyCanvas(), { add: ["Navigation", "Maps", "Visibility"], focus: 2 });
+	const initial = applyChanges(emptyThreads(), { add: ["Navigation", "Maps", "Visibility"], focus: 2 });
 	expect(() => applyChanges(initial, { remove: [1, 99] })).toThrow("Unknown thread");
 	const merged = applyChanges(initial, { merge: [{ from: 2, into: 1 }], remove: [3] });
 	expect(applyChanges(merged, { add: ["Recall"] })).toMatchObject({
@@ -67,10 +63,10 @@ it("rejects a partial edit and preserves identity across merging and pruning", (
 });
 
 it("keeps the fork's cached context stable and hands off only the selected discussion", async () => {
-	const root = mkdtempSync(join(tmpdir(), "canvas-test-"));
+	const root = mkdtempSync(join(tmpdir(), "threads-test-"));
 	onTestFinished(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
 	vi.stubEnv("PI_CODING_AGENT_DIR", root);
-	vi.stubEnv("REX_BLOCK", "block:offline");
+	vi.stubEnv("REX_BLOCK", undefined);
 	vi.stubEnv("TMPDIR", root);
 	vi.stubEnv("PATH", root);
 	const runtime = await ModelRuntime.create({ authPath: join(root, "auth.json"), modelsPath: null, refreshOnCreate: false });
@@ -89,7 +85,7 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 		stream.push({ type: "done", reason, message: {
 			role: "assistant", api: model.api, provider: model.provider, model: model.id, stopReason: reason,
 			content: reason === "stop" ? [{ type: "text" as const, text: "Unexpected continuation" }] : [{
-				type: "toolCall", id: `update${prompts.length}`, name: handoff ? "handoff_thread" : "update_canvas",
+				type: "toolCall", id: `update${prompts.length}`, name: handoff ? "handoff_thread" : "update_threads",
 				arguments: handoff ? { brief: "Keep the compact strip." } : prompts.length === 1
 					? { add: [{ title: "Discovery", summary: "Keep the\ncompact strip." }], focus: 1,
 						reflection: "A connection", recommendation: "Try this" }
@@ -108,7 +104,7 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 		const settingsManager = SettingsManager.inMemory({ retry: { enabled: false }, cacheWarming: "off" });
 		const loader = new DefaultResourceLoader({ cwd: root, agentDir: root, settingsManager, noExtensions: true,
 			noSkills: true, noPromptTemplates: true, noThemes: true,
-			additionalExtensionPaths: [fileURLToPath(new URL("../extensions/canvas.ts", import.meta.url))],
+			additionalExtensionPaths: [fileURLToPath(new URL("../extensions/threads.ts", import.meta.url))],
 			extensionFactories: [pi => {
 				pi.events.on(SPLIT_CHANNEL, receive => {
 					if (typeof receive === "function") receive(async (request: SplitRequest) => {
@@ -133,20 +129,22 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 	const manager = SessionManager.create(root, join(root, "sessions"));
 	manager.appendMessage({ role: "user", content: "Explore discovery", timestamp: 1 });
 	const session = await open(manager);
-	expect(session.getActiveToolNames()).not.toContain("update_canvas");
+	expect(session.getActiveToolNames()).not.toContain("update_threads");
 	await session.prompt("/threads");
 	await vi.waitFor(() => expect(session.isStreaming).toBe(false));
 	expect(prompts).toHaveLength(1);
 	expect(prompts[0]).toContain("Explore discovery");
-	const latest = (source: SessionManager) => source.getBranch().findLast(item => item.type === "custom" && item.customType === CANVAS_ENTRY);
+	expect(widget?.render(60)[0]).toContain("▶ 1  Discovery");
+	const latest = (source: SessionManager) => source.getBranch().findLast(item => item.type === "custom" && item.customType === THREADS_ENTRY);
 	expect(latest(manager)).toMatchObject({ data: { focus: 1 } });
 	const file = manager.createBranchedSession(manager.getLeafId()!);
 	const branch = SessionManager.open(file!);
 	const kept = branch.appendMessage({ role: "user", content: "Keep the focus", timestamp: 2 });
 	branch.appendCompaction("Previous discussion", kept, 5000);
-	vi.stubEnv("REX_BLOCK", undefined);
+	vi.stubEnv("REX_BLOCK", "block:offline");
 	const fork = await open(SessionManager.open(file!));
-	expect(fork.getActiveToolNames()).toContain("update_canvas");
+	expect(widget?.render(60)[0]).toContain("▶ 1  Discovery");
+	expect(fork.getActiveToolNames()).toContain("update_threads");
 	const runner = fork.extensionRunner;
 	await runner.getShortcuts({}).get("alt+c")!.handler(runner.createContext());
 	expect(widget?.render(60)).toEqual([expect.stringContaining("Threads"), "▶ 1  Discovery", "     Keep the compact strip."]);
@@ -154,18 +152,17 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 	await fork.prompt("Refine 1");
 	expect(widget?.render(60).join("\n")).toContain("▶ 1  Fork");
 	await fork.prompt("/threads");
-	expect(widget).toBeUndefined();
-	vi.stubEnv("REX_BLOCK", "block:offline");
+	expect(widget?.render(60)).toEqual([expect.stringContaining("▶ 1  Fork"), expect.any(String)]);
 	expect(prompts).toHaveLength(2);
-	expect(prompts[1].match(/current canvas is reference/g)).toHaveLength(1);
+	expect(prompts[1].match(/current thread list is reference/g)).toHaveLength(1);
 	expect(prompts[1]).toContain('\\"nextId\\":2');
 	expect(latest(SessionManager.open(file!))).toMatchObject({ data: { threads: [{ title: "Fork", summary: "Keep the\ncompact strip." }] } });
 	await fork.prompt("What changed?");
 	expect(prompts).toHaveLength(3);
-	// The prior request must remain an exact prefix, even after a canvas edit.
+	// The prior request must remain an exact prefix, even after a thread edit.
 	expect(prompts[2].startsWith(prompts[1].slice(0, -1) + ",")).toBe(true);
 	expect(prompts[2]).toContain("Fork");
-	expect(prompts[2].match(/current canvas is reference/g)).toHaveLength(1);
+	expect(prompts[2].match(/current thread list is reference/g)).toHaveLength(1);
 	const complete = fork.extensionRunner.getCommand("threads")!.getArgumentCompletions!;
 	expect(await complete("h")).toMatchObject([{ value: "handoff " }]);
 	expect(await complete("handoff for")).toEqual([{ value: "handoff 1", label: "1  Fork" }]);
@@ -182,7 +179,7 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 	expect(launches[0].prompt).not.toContain("Previous discussion");
 	expect(latest(SessionManager.open(file!))).toEqual(source);
 	expect(fork.getActiveToolNames()).not.toContain("handoff_thread");
-	// A fresh child need not have started a canvas. Without a parent link the report stays visible.
+	// A fresh child need not have enabled threads. Without a parent link the report stays visible.
 	const child = SessionManager.inMemory(root);
 	child.appendMessage({ role: "user", content: launches[0].prompt!, timestamp: 5 });
 	const leaf = await open(child);
@@ -196,62 +193,6 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 	expect(leaf.getActiveToolNames()).not.toContain("handoff_thread");
 	expect(latest(manager)).toMatchObject({ data: { threads: [{ title: "Discovery" }] } });
 });
-
-rexTest("one sidebar follows focus without taking over the /split layout", async () => {
-	await privateRex();
-	// The terminal process gets its environment from the server, not the test runner.
-	const home = process.env.HOME!;
-	const runtime = join(process.env.XDG_RUNTIME_DIR!, "rex");
-	mkdirSync(runtime, { recursive: true, mode: 0o700 });
-	symlinkSync(join(home, "server.sock"), join(runtime, "server.sock"));
-	vi.stubEnv("TMPDIR", home);
-	const rex = (...args: string[]) => execFileSync("rex", args, { encoding: "utf8" }).trim();
-	const session = rex("new", "canvas", "--shell", "none", "--", "/bin/sh");
-	const view = () => JSON.parse(rex("window", "inspect", "-s", session, "--json"));
-	const source = view().focused_block_id;
-	const second = rex("split", "-s", session, "--focus=false", "--shell", "none", "--", "/bin/sh");
-	const focus = (id: string) => rex("block", "focus", "-s", session, id);
-	vi.stubEnv("REX_BLOCK", source);
-	const fail = (error: Error) => { throw error; };
-	const pane = canvasPane(emptyCanvas(), source, fail);
-	const other = canvasPane(applyChanges(emptyCanvas(), { add: ["Reflection"] }), second, fail);
-	let active: string | undefined;
-	const stop = watchFocus(block => { active = block; }, () => { active = undefined; });
-	try {
-		await Promise.all([pane.open(process.cwd()), other.open(process.cwd())]);
-		expect(view().layers[0].blocks).toHaveLength(3);
-		expect(view().focused_block_id).toBe(source);
-		await vi.waitFor(() => expect(active).toBe(source));
-		const target = () => view().layers[0].layout.split.after.block_id;
-		const capture = () => rex("capture", "-b", target(), "--trim");
-		await vi.waitFor(() => expect(capture()).toContain("No threads yet"), { timeout: 5000 });
-		pane.update(applyChanges(emptyCanvas(), { add: ["Exploration"], focus: 1 }));
-		await vi.waitFor(() => expect(capture()).toContain("▶ 1  Exploration"));
-		const sidebar = target();
-		focus(second);
-		vi.stubEnv("REX_BLOCK", second);
-		await vi.waitFor(() => expect(active).toBe(second));
-		await other.open(process.cwd());
-		expect(target()).toBe(sidebar);
-		expect(planLaunch(view(), second, false).split).toMatchObject({ anchor_id: second, direction: "vertical" });
-		await vi.waitFor(() => expect(capture()).toContain("Reflection"));
-		focus(sidebar);
-		pane.close();
-		other.update(applyChanges(emptyCanvas(), { add: ["Still here"] }));
-		await vi.waitFor(() => expect(capture()).toContain("Still here"));
-		focus(source);
-		await vi.waitFor(() => expect(capture()).toBe(""));
-		focus(second);
-		await vi.waitFor(() => expect(capture()).toContain("Still here"));
-		rex("block", "close", sidebar);
-		await other.open(process.cwd());
-		await vi.waitFor(() => expect(capture()).toContain("Still here"), { timeout: 3000 });
-	} finally {
-		stop();
-		pane.close();
-		other.close();
-	}
-}, 12000);
 
 rexTest("one destination command brings a large brief across live sessions without editing the source", async () => {
 	await privateRex();
@@ -282,11 +223,11 @@ rexTest("one destination command brings a large brief across live sessions witho
 	async function open(name: string) {
 		const manager = SessionManager.inMemory(root);
 		manager.appendSessionInfo(name);
-		manager.appendCustomEntry(CANVAS_ENTRY, applyChanges(emptyCanvas(), { add: [name] }));
+		manager.appendCustomEntry(THREADS_ENTRY, applyChanges(emptyThreads(), { add: [name] }));
 		const settingsManager = SettingsManager.inMemory({ retry: { enabled: false }, cacheWarming: "off" });
 		const loader = new DefaultResourceLoader({ cwd: root, agentDir: root, settingsManager, noExtensions: true,
 			noSkills: true, noPromptTemplates: true, noThemes: true,
-			additionalExtensionPaths: ["canvas", "inbox"].map(file => fileURLToPath(new URL(`../extensions/${file}.ts`, import.meta.url))),
+			additionalExtensionPaths: ["threads", "inbox"].map(file => fileURLToPath(new URL(`../extensions/${file}.ts`, import.meta.url))),
 		});
 		await loader.reload();
 		const { session } = await createAgentSession({ cwd: root, agentDir: root, modelRuntime: runtime, settingsManager,
@@ -297,7 +238,7 @@ rexTest("one destination command brings a large brief across live sessions witho
 		});
 		const ui: Partial<ExtensionUIContext> = { notify, setStatus: vi.fn(), setWidget: vi.fn() };
 		await session.bindExtensions({ mode: "tui", uiContext: ui as ExtensionUIContext });
-		return { session, edits: () => manager.getBranch().filter(item => item.type === "custom" && item.customType === CANVAS_ENTRY) };
+		return { session, edits: () => manager.getBranch().filter(item => item.type === "custom" && item.customType === THREADS_ENTRY) };
 	}
 	const source = await open("Cache");
 	const main = await open("Main");

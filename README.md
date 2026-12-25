@@ -99,15 +99,20 @@ unread reports and return address. Switching conversations or exiting drops
 pending reports and invalidates that Pi's inbox address. If delivery
 is uncertain, check `/inbox` before requesting another send.
 
+Run `/threads` in interactive Pi to start tracking discussion threads. The
+two-line strip stays above the editor even when another pane has focus.
+Press **Alt+C** or run `/threads` again to expand or collapse the list.
+Inline threads work without Rex. Merge, handoff and return use Rex integrations.
+
 Run `/threads merge` in the destination Pi to pick a live source across
 projects, or `/threads merge <source>` with its exact conversation name or
-short registration ID. Both Pis need the canvas and inbox extensions loaded
+short registration ID. Both Pis need the threads and inbox extensions loaded
 and must be idle. Rex handles discovery and the asynchronous request and
 reply (`pi.merge.request` and `pi.merge.response`). Only local requests
 from the same OS user can trigger an export. The reply goes directly to
 the requesting Rex client, not `/inbox`. Briefs over the encoded transfer
 budget (900,000 bytes) fail without a partial import. The source runs a hidden model
-turn without changing its canvas. The destination keeps the brief in context,
+turn without changing its threads. The destination keeps the brief in context,
 consolidates clear overlaps, and shows the resulting list, conflicts and
 reasons for keeping similar threads separate. This is a one-time import,
 not synchronization. Press **Ctrl+O** to expand the merge summary into
@@ -115,7 +120,7 @@ the full grouped report and unified thread list.
 Running it again requests a new full brief.
 
 After `/threads handoff <id>`, run `/threads return` in the child to send a
-recap and unresolved threads to the launching Pi's `/inbox`. No active canvas
+recap and unresolved threads to the launching Pi's `/inbox`. No active thread list
 is required. If the parent link is missing or delivery
 is unconfirmed, use `/copy message` and select **thread return** to copy the
 report from chat. Check `/inbox` before

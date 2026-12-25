@@ -5,7 +5,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { expect, it, onTestFinished, vi } from "vitest";
 import sessionName from "../extensions/session-name.ts";
-import { applyChanges, CANVAS_ENTRY, emptyCanvas } from "../support/canvas.ts";
+import { applyChanges, THREADS_ENTRY, emptyThreads } from "../support/threads.ts";
 import { NAME_HINT } from "../support/session-name.ts";
 
 async function open(prepare?: (manager: SessionManager) => void) {
@@ -71,7 +71,7 @@ it("adopts a heavy session once using bounded excerpts and the thread list", asy
 		for (let index = 0; index < 150; index++) {
 			manager.appendMessage({ role: "user", content: `Turn ${index} ${"x".repeat(2000)}`, timestamp: index });
 		}
-		manager.appendCustomEntry(CANVAS_ENTRY, applyChanges(emptyCanvas(), { add: ["Thread transfer"] }));
+		manager.appendCustomEntry(THREADS_ENTRY, applyChanges(emptyThreads(), { add: ["Thread transfer"] }));
 	});
 	await vi.waitFor(() => expect(manager.getSessionName()).toBe("Discussion 1"));
 	await session.reload();

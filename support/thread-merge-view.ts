@@ -1,11 +1,11 @@
 import { keyText, type Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
-import type { Canvas } from "./canvas.ts";
+import type { Threads } from "./threads.ts";
 
-/** A snapshot of this merge, independent of subsequent canvas edits. */
+/** A snapshot of this merge, independent of subsequent thread edits. */
 export interface MergeReport {
 	name: string;
-	threads: Canvas["threads"];
+	threads: Threads["threads"];
 	changes: Array<{
 		id: number;
 		title: string;

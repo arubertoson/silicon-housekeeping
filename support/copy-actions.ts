@@ -69,7 +69,7 @@ export async function copyMessage(ctx: ExtensionCommandContext): Promise<void> {
 	// Snapshot raw recorded text on this branch, not rewritten or compacted context.
 	const messages = branchMessages(ctx.sessionManager.getBranch()).reverse().flatMap((entry) => {
 		const message = entry.message;
-		const report = message.role === "custom" && message.display && message.customType === "discussion-canvas.return";
+		const report = message.role === "custom" && message.display && message.customType === "discussion-threads.return";
 		if (message.role !== "user" && message.role !== "assistant" && !report) return [];
 		const content = messageText(entry.message);
 		return content.trim() ? [{ ...entry, content, label: report ? "thread return" : message.role }] : [];
