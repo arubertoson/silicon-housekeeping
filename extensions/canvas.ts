@@ -4,6 +4,7 @@ import { applyChanges, CANVAS_ENTRY, canvasChanges, emptyCanvas, readCanvas, typ
 import { canvasPane } from "../support/canvas-pane.ts";
 import { canvasStrip } from "../support/canvas-strip.ts";
 import { registerHandoff } from "../support/thread-handoff.ts";
+import { registerMerge } from "../support/thread-merge.ts";
 
 const TOOL = "update_canvas";
 const LOOKBACK = "discussion-canvas.lookback";
@@ -70,6 +71,7 @@ export default function canvasExtension(pi: ExtensionAPI) {
 	});
 
 	const handoff = registerHandoff(pi, () => current);
+	registerMerge(pi, () => current);
 	pi.registerCommand("threads", {
 		description: "Start or toggle threads (Alt+C). /threads handoff <id> opens a discussion; /threads return reports back. /threads sidebar opens the Rex view.",
 		getArgumentCompletions(prefix) {
