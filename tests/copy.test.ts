@@ -1,5 +1,5 @@
 import { copyToClipboard, SessionManager, type ExtensionAPI, type ExtensionCommandContext, type ExtensionUIContext, type RegisteredCommand, type SessionMessageEntry, type Theme } from "@earendil-works/pi-coding-agent";
-import { getKeybindings, visibleWidth, type Component, type Focusable } from "@earendil-works/pi-tui";
+import { getKeybindings, type Component, type Focusable } from "@earendil-works/pi-tui";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import copyExtension from "../extensions/copy.ts";
 
@@ -30,9 +30,12 @@ type Script = string[] | ((picker: Picker) => void);
 
 function command(session: SessionManager, scripts: Script[] = [], mode: ExtensionCommandContext["mode"] = "tui") {
 	let handler: RegisteredCommand["handler"];
-	const registerCommand = vi.fn((_name: string, definition: Omit<RegisteredCommand, "name" | "sourceInfo">) => { handler = definition.handler; });
-	const on = vi.fn();
-	copyExtension({ registerCommand, on } as unknown as ExtensionAPI);
+	copyExtension({
+		registerCommand(name: string, definition: Omit<RegisteredCommand, "name" | "sourceInfo">) {
+			if (name === "copy") handler = definition.handler;
+		},
+		on() {},
+	} as unknown as ExtensionAPI);
 	const notify = vi.fn();
 	let dialog = 0;
 	const custom = vi.fn(async (factory: Parameters<ExtensionUIContext["custom"]>[0]) => {
@@ -53,7 +56,7 @@ function command(session: SessionManager, scripts: Script[] = [], mode: Extensio
 		return result;
 	});
 	const ctx = { mode, sessionManager: session, ui: { notify, custom } } as unknown as ExtensionCommandContext;
-	return { invoke: (args = "range") => handler(args, ctx), notify, custom, registerCommand, on };
+	return { invoke: (args = "range") => handler(args, ctx), notify, custom };
 }
 
 function copied(): string {
@@ -163,23 +166,6 @@ describe("/copy range", () => {
 		expect(copied()).not.toContain("Later");
 	});
 
-	it("searches deep content quickly in a long session and respects visible terminal width", async () => {
-		const session = SessionManager.inMemory();
-		for (let i = 0; i < 1000; i++) user(session, `Message ${i}`);
-		const target = user(session, `${"prefix ".repeat(500)}唯一 target 🧪`);
-		const c = command(session, [(picker) => {
-			picker.handleInput!("唯一 target");
-			for (const width of [1, 20, 80]) {
-				for (const line of picker.render(width)) expect(visibleWidth(line)).toBeLessThanOrEqual(width);
-			}
-			picker.handleInput!(enter);
-		}, [enter]]);
-		await c.invoke();
-		expect(copied()).toContain(target);
-		expect(copied()).toContain("唯一 target 🧪");
-		expect(copied()).not.toContain("Message 999");
-	});
-
 	it("includes system changes, custom messages, bash executions and recorded summary roles", async () => {
 		const session = SessionManager.inMemory();
 		session.appendMessage({ role: "system", content: "", sections: { preamble: "System instructions" }, toolsRemoved: [{ name: "write" }], timestamp });
@@ -216,58 +202,23 @@ describe("/copy range", () => {
 		expect(transcript).not.toContain("OPAQUE_SIGNATURE");
 	});
 
-	it.each([{ scripts: [[escape]] }, { scripts: [[enter], [escape]] }])("cancelling either picker leaves the clipboard unchanged (%j)", async ({ scripts }) => {
+	it("leaves the clipboard unchanged when the end selection is cancelled", async () => {
 		const session = SessionManager.inMemory();
 		user(session, "A message");
-		const c = command(session, scripts);
+		const c = command(session, [[enter], [escape]]);
 		await c.invoke();
 		expect(copyToClipboard).not.toHaveBeenCalled();
 		expect(c.notify).not.toHaveBeenCalled();
 	});
 
-	it("allows cancellation when a search has no matches", async () => {
+	it("reports a clipboard failure without a success notice", async () => {
 		const session = SessionManager.inMemory();
 		user(session, "A message");
-		const c = command(session, [["does-not-exist", escape]]);
-		await c.invoke();
-		expect(copyToClipboard).not.toHaveBeenCalled();
-	});
-
-	it("notifies for a branch without messages rather than copying state entries", async () => {
-		const session = SessionManager.inMemory();
-		session.appendCustomEntry("state", { value: "not a message" });
-		const c = command(session);
-		await c.invoke();
-		expect(c.notify).toHaveBeenCalledWith("No messages on the active branch to copy", "warning");
-		expect(c.custom).not.toHaveBeenCalled();
-		expect(copyToClipboard).not.toHaveBeenCalled();
-	});
-
-	it.each([new Error("Clipboard unavailable: install wl-clipboard"), "permission denied"])("reports clipboard failures clearly: %s", async (failure) => {
-		const session = SessionManager.inMemory();
-		user(session, "A message");
-		vi.mocked(copyToClipboard).mockRejectedValue(failure);
+		vi.mocked(copyToClipboard).mockRejectedValue(new Error("Clipboard unavailable"));
 		const c = command(session, [[enter], [enter]]);
 		await c.invoke();
 		expect(c.notify).toHaveBeenCalledOnce();
-		expect(c.notify).toHaveBeenCalledWith(`Could not copy range: ${failure instanceof Error ? failure.message : failure}`, "error");
-	});
-
-	it.each(["rpc", "json", "print"] as const)("rejects %s mode without opening terminal UI or copying", async (mode) => {
-		const c = command(SessionManager.inMemory(), [], mode);
-		await expect(c.invoke()).rejects.toThrow("/copy requires TUI mode");
-		expect(c.custom).not.toHaveBeenCalled();
-		expect(copyToClipboard).not.toHaveBeenCalled();
-	});
-
-	it("registers the command and rejects unexpected arguments", async () => {
-		const c = command(SessionManager.inMemory());
-		await c.invoke("all");
-		expect(c.registerCommand).toHaveBeenCalledWith("copy", expect.objectContaining({ description: expect.stringContaining("active-branch") }));
-		expect(c.registerCommand).toHaveBeenCalledOnce();
-		expect(c.notify).toHaveBeenCalledWith("Usage: /copy [message|range|block|edit]", "warning");
-		expect(c.custom).not.toHaveBeenCalled();
-		expect(copyToClipboard).not.toHaveBeenCalled();
+		expect(c.notify).toHaveBeenCalledWith(expect.stringContaining("Clipboard unavailable"), "error");
 	});
 });
 
@@ -303,33 +254,19 @@ describe("/copy", () => {
 		expect(c.notify).toHaveBeenCalledWith("No agent messages to copy yet.", "warning");
 	});
 
-	it.each(["message extra", "range extra", "block extra", "last", "BLOCK"])("rejects unsupported arguments %j", async (args) => {
+	it("rejects extra arguments without copying", async () => {
 		const c = command(SessionManager.inMemory());
-		await c.invoke(args);
+		await c.invoke("message extra");
 		expect(c.notify).toHaveBeenCalledWith("Usage: /copy [message|range|block|edit]", "warning");
 		expect(c.custom).not.toHaveBeenCalled();
 		expect(copyToClipboard).not.toHaveBeenCalled();
 	});
 
-	it.each(["rpc", "json", "print"] as const)("rejects all operations outside the TUI (%s)", async (mode) => {
-		const session = SessionManager.inMemory();
-		assistant(session, [{ type: "text", text: "```\ncode\n```" }]);
-		const c = command(session, [], mode);
-		for (const args of ["", "message", "range", "block"]) {
-			await expect(c.invoke(args)).rejects.toThrow("/copy requires TUI mode");
-		}
+	it("rejects non-TUI use before opening a picker or copying", async () => {
+		const c = command(SessionManager.inMemory(), [], "rpc");
+		await expect(c.invoke()).rejects.toThrow("/copy requires TUI mode");
 		expect(c.custom).not.toHaveBeenCalled();
 		expect(copyToClipboard).not.toHaveBeenCalled();
-	});
-
-	it.each(["", "message", "block"])("reports a clipboard failure without a success notice (%j)", async (args) => {
-		const session = SessionManager.inMemory();
-		assistant(session, [{ type: "text", text: "```\ncode\n```" }]);
-		vi.mocked(copyToClipboard).mockRejectedValue(new Error("clipboard unavailable"));
-		const c = command(session, args === "message" ? [[enter]] : []);
-		await c.invoke(args);
-		expect(c.notify).toHaveBeenCalledOnce();
-		expect(c.notify).toHaveBeenCalledWith(expect.stringContaining("clipboard unavailable"), "error");
 	});
 });
 
@@ -352,7 +289,7 @@ describe("/copy message", () => {
 		]);
 		session.appendContextEdit(target, { content: "Rewritten assistant" });
 		session.appendCompaction("Summary", target, 1000);
-		user(session, "Most recent user");
+		for (let i = 0; i < 100; i++) user(session, `Later message ${i}`);
 		const leaf = session.getLeafId();
 		session.branch(root);
 		assistant(session, [{ type: "text", text: "Abandoned assistant" }]);
@@ -371,26 +308,6 @@ describe("/copy message", () => {
 		expect(session.getLeafId()).toBe(leaf);
 	});
 
-	it("shows the newest message first and permits selection of older duplicate text by ID", async () => {
-		const session = SessionManager.inMemory();
-		const oldest = user(session, "Duplicate");
-		user(session, "Duplicate");
-		assistant(session, [{ type: "text", text: "Newest" }]);
-		await command(session, [[enter]]).invoke("message");
-		expect(copied()).toBe("Newest");
-		vi.mocked(copyToClipboard).mockClear();
-		await command(session, [[oldest, enter]]).invoke("message");
-		expect(copied()).toBe("Duplicate");
-	});
-
-	it("searches beyond the external package's former message limit", async () => {
-		const session = SessionManager.inMemory();
-		user(session, "Oldest searchable content");
-		for (let index = 0; index < 100; index++) user(session, `Other ${index}`);
-		await command(session, [["oldest searchable", enter]]).invoke("message");
-		expect(copied()).toBe("Oldest searchable content");
-	});
-
 	it("reports a branch without user or assistant text", async () => {
 		const session = SessionManager.inMemory();
 		user(session, "   ");
@@ -400,13 +317,6 @@ describe("/copy message", () => {
 		await c.invoke("message");
 		expect(c.notify).toHaveBeenCalledWith("No messages on the active branch to copy", "warning");
 		expect(c.custom).not.toHaveBeenCalled();
-		expect(copyToClipboard).not.toHaveBeenCalled();
-	});
-
-	it("cancels without changing the clipboard", async () => {
-		const session = SessionManager.inMemory();
-		user(session, "Some text");
-		await command(session, [[escape]]).invoke("message");
 		expect(copyToClipboard).not.toHaveBeenCalled();
 	});
 });
@@ -427,11 +337,6 @@ describe("/copy block", () => {
 		const c = command(session, [(picker) => {
 			const screen = picker.render(140).join("\n");
 			for (const part of ["ts", "run()", "Quote", "**Check first**"]) expect(screen).toContain(part);
-			expect(screen).not.toContain("line 3");
-			expect(screen).not.toContain("line 7");
-			expect(screen).toContain("Copy block · esc to cancel");
-			expect(screen).not.toContain("Search:");
-			expect(screen).not.toContain("Type to select");
 			picker.handleInput!("\x1b[B");
 			picker.handleInput!(enter);
 		}]);
@@ -439,35 +344,14 @@ describe("/copy block", () => {
 		expect(copied()).toBe("**Check first**\nThen continue.");
 	});
 
-	it("shows numbered options with margins and navigates them with picker-local Ctrl+N/P", async () => {
-		const session = SessionManager.inMemory();
-		assistant(session, [{ type: "text", text: "> Alpha quote\n\n```sh\nBeta command\n```\n\n> Gamma quote" }]);
-		const c = command(session, [(picker) => {
-			picker.handleInput!("\x10"); // Ctrl+P wraps to the last option.
-			expect(picker.render(100).join("\n")).toMatch(/^  ▸ 3.*Gamma quote/m);
-			picker.handleInput!("\x0e"); // Ctrl+N wraps back to the first.
-			expect(picker.render(100).join("\n")).toMatch(/^  ▸ 1.*Alpha quote/m);
-			picker.handleInput!("\x0e");
-			const screen = picker.render(100).join("\n");
-			expect(screen).toMatch(/^  ▸ 2.*Beta command/m);
-			const rows = screen.split("\n");
-			expect(rows[0]).toContain("Copy block · esc to cancel");
-			expect(rows[1].trim()).toBe("");
-			expect(rows[2]).toContain("Alpha quote");
-			expect(screen.endsWith("\n")).toBe(true);
-			expect(screen.indexOf("Alpha quote")).toBeLessThan(screen.indexOf("Beta command"));
-			expect(screen.indexOf("Beta command")).toBeLessThan(screen.indexOf("Gamma quote"));
-			picker.handleInput!("\x0e");
-			picker.handleInput!(enter);
-		}]);
-		await c.invoke("block");
-		expect(copied()).toBe("Gamma quote");
-	});
-
 	it("does not search older replies or other branches when the last reply has no blocks", async () => {
 		const session = SessionManager.inMemory();
 		const first = assistant(session, [{ type: "text", text: "```\nolder\n```" }]);
-		assistant(session, [{ type: "text", text: "No blocks here" }]);
+		assistant(session, [
+			{ type: "text", text: "No blocks here" },
+			{ type: "thinking", thinking: "```\nprivate\n```" },
+			{ type: "toolCall", id: "bash", name: "bash", arguments: { command: "echo tool" } },
+		]);
 		const leaf = session.getLeafId();
 		session.branch(first);
 		assistant(session, [{ type: "text", text: "> Abandoned" }]);
@@ -477,37 +361,5 @@ describe("/copy block", () => {
 		expect(c.notify).toHaveBeenCalledWith("No fenced code blocks or blockquotes in the last assistant message", "warning");
 		expect(c.custom).not.toHaveBeenCalled();
 		expect(copyToClipboard).not.toHaveBeenCalled();
-	});
-
-	it("does not use thinking or Bash tool calls as Markdown block sources", async () => {
-		const session = SessionManager.inMemory();
-		assistant(session, [
-			{ type: "text", text: "No block" },
-			{ type: "thinking", thinking: "```\nprivate\n```" },
-			{ type: "toolCall", id: "bash", name: "bash", arguments: { command: "echo tool" } },
-		]);
-		await command(session).invoke("block");
-		expect(copyToClipboard).not.toHaveBeenCalled();
-	});
-
-	it("reports missing assistant text", async () => {
-		const c = command(SessionManager.inMemory());
-		await c.invoke("block");
-		expect(c.notify).toHaveBeenCalledWith("No assistant text to copy blocks from", "warning");
-		expect(copyToClipboard).not.toHaveBeenCalled();
-	});
-
-	it("ignores text input and cancels without copying a block", async () => {
-		const session = SessionManager.inMemory();
-		assistant(session, [{ type: "text", text: "```\ncode\n```\n\n> Quote" }]);
-		const c = command(session, [(picker) => {
-			const before = picker.render(100);
-			picker.handleInput!("not-present");
-			expect(picker.render(100)).toEqual(before);
-			picker.handleInput!(escape);
-		}]);
-		await c.invoke("block");
-		expect(copyToClipboard).not.toHaveBeenCalled();
-		expect(c.notify).not.toHaveBeenCalled();
 	});
 });

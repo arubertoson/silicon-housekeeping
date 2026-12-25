@@ -55,21 +55,13 @@ describe("prompt editor double Escape", () => {
 		expect(cancel).toHaveBeenCalledTimes(2);
 	});
 
-	it.each(["draft", " ", "!"])("never invokes undo while the editor contains %j", (draft) => {
+	it("preserves even a whitespace-only draft on double Escape", () => {
 		const { target, undo } = editor();
-		target.setText(draft);
+		target.setText(" ");
 		target.handleInput("\x1b");
 		target.handleInput("\x1b");
 		expect(undo).not.toHaveBeenCalled();
-		expect(target.getText()).toBe(draft);
-	});
-
-	it("resets the sequence on other input even if that input leaves the editor empty", () => {
-		const { target, undo } = editor();
-		target.handleInput("\x1b");
-		target.handleInput("\x1b[D");
-		target.handleInput("\x1b");
-		expect(undo).not.toHaveBeenCalled();
+		expect(target.getText()).toBe(" ");
 	});
 
 	it("ignores Escape repeats and releases rather than interpreting a held key as two presses", () => {

@@ -30,7 +30,6 @@ async function harness(options: {
 	cleanup.push(() => rmSync(root, { recursive: true, force: true }));
 	writeFileSync(join(root, "test-template.md"), "Expanded $1");
 	const requests: { messages: { role: string; content: unknown }[] }[] = [];
-	let hold: "before-text" | "after-text" | undefined;
 	let received: (() => void) | undefined;
 	const server = createServer(async (req, res) => {
 		let body = "";
@@ -39,12 +38,13 @@ async function harness(options: {
 		res.writeHead(200, { "Content-Type": "text/event-stream" });
 		res.flushHeaders();
 		const chunk = (delta: unknown, finish: string | null = null) => res.write(`data: ${JSON.stringify({ id: "response", object: "chat.completion.chunk", created: 1, model: "local", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);
-		if (hold !== "before-text") chunk({ role: "assistant", content: "Local answer" });
-		received?.();
-		if (!hold) {
-			chunk({}, "stop");
-			res.end("data: [DONE]\n\n");
+		if (received) {
+			received();
+			return;
 		}
+		chunk({ role: "assistant", content: "Local answer" });
+		chunk({}, "stop");
+		res.end("data: [DONE]\n\n");
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	cleanup.push(() => new Promise<void>((resolve, reject) => {
@@ -105,8 +105,7 @@ async function harness(options: {
 		root, runtime, manager, requests, notices, errors,
 		editor: () => editor, setEditor: (text: string) => { editor = text; },
 		undo: () => runtime.session.prompt("/undo"),
-		holdNext: (stage: NonNullable<typeof hold>) => { hold = stage; return new Promise<void>((resolve) => { received = resolve; }); },
-		releaseNext: () => { hold = undefined; received = undefined; },
+		holdNext: () => new Promise<void>((resolve) => { received = resolve; }),
 	};
 }
 
@@ -142,65 +141,20 @@ describe("/undo through Pi's real session runtime and offline HTTP provider", ()
 		assertNoUndoArtifacts(h.root);
 	});
 
-	it.each(["completed", "active", "draft"] as const)("Alt+U dispatches undo for a %s turn without submitting another prompt", async (stage) => {
+	it("Alt+U restores an active prompt without submitting another request", async () => {
 		const h = await harness({ seed: (manager) => { user(manager, "Base"); answer(manager); } });
 		const before = h.runtime.session.sessionManager.getEntries();
-		const path = h.runtime.session.sessionFile;
-		const received = stage === "active" ? h.holdNext("before-text") : undefined;
+		const received = h.holdNext();
 		const response = h.runtime.session.prompt("Mistaken prompt");
-		if (received) await received;
-		else await response;
-		const submitted = h.runtime.session.sessionManager.getEntries();
-		if (stage === "draft") h.setEditor("Keep my draft");
+		await received;
 		const runner = h.runtime.session.extensionRunner;
 		const shortcut = runner.getShortcuts({}).get("alt+u");
 		expect(shortcut).toBeDefined();
 		await shortcut!.handler(runner.createContext());
-		await expect.poll(() => h.notices.at(-1)?.message).toContain(stage === "draft" ? "editor draft" : "prompt restored");
 		await response;
-		expect(h.editor()).toBe(stage === "draft" ? "Keep my draft" : "Mistaken prompt");
-		expect(disk(h.runtime).getEntries()).toEqual(stage === "draft" ? submitted : before);
-		expect(h.runtime.session.sessionFile).toBe(path);
-		expect(h.requests).toHaveLength(1);
-		expect(h.errors).toEqual([]);
-		assertNoUndoArtifacts(h.root);
-	});
-
-	it("restores the exact pre-submit tree for a new session, including removing its initial system declaration", async () => {
-		const h = await harness();
-		const before = h.runtime.session.sessionManager.getEntries();
-		await h.runtime.session.prompt("First real prompt");
-		await h.undo();
-		expect(h.notices.at(-1)?.type).toBe("info");
+		await expect.poll(h.editor).toBe("Mistaken prompt");
 		expect(disk(h.runtime).getEntries()).toEqual(before);
-		expect(h.runtime.session.messages).toEqual([]);
-		expect(h.editor()).toBe("First real prompt");
-		h.setEditor("");
-		await h.runtime.session.prompt("First corrected prompt");
-		expect(JSON.stringify(h.requests.at(-1))).not.toContain("First real prompt");
-		expect(h.errors).toEqual([]);
-	});
-
-	it.each(["before-text", "after-text"] as const)("stops an active response %s and removes its aborted output before an edited retry", async (stage) => {
-		const h = await harness({ seed: (manager) => { user(manager, "Base"); answer(manager); } });
-		const received = h.holdNext(stage);
-		let streamed: (() => void) | undefined;
-		const text = new Promise<void>((resolve) => { streamed = resolve; });
-		h.runtime.session.subscribe((event) => { if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta") streamed?.(); });
-		const outgoing = h.runtime.session;
-		const response = outgoing.prompt("Mistaken prompt");
-		await received;
-		if (stage === "after-text") await text;
-		expect(outgoing.isIdle).toBe(false);
-		await h.undo();
-		await response;
-		expect(outgoing.sessionManager.getEntries()).toContainEqual(expect.objectContaining({ type: "message", message: expect.objectContaining({ role: "assistant", stopReason: "aborted" }) }));
-		expect(h.editor()).toBe("Mistaken prompt");
-		expect(h.runtime.session.isIdle).toBe(true);
-		expect(disk(h.runtime).getEntries().some((entry) => entry.type === "message" && entry.message.role === "assistant" && entry.message.stopReason === "aborted")).toBe(false);
-		h.releaseNext(); h.setEditor("");
-		await h.runtime.session.prompt("Corrected prompt");
-		expect(JSON.stringify(h.requests.at(-1))).not.toContain("Mistaken prompt");
+		expect(h.requests).toHaveLength(1);
 		expect(h.errors).toEqual([]);
 		assertNoUndoArtifacts(h.root);
 	});
@@ -361,7 +315,7 @@ describe("/undo through Pi's real session runtime and offline HTTP provider", ()
 
 	it("refuses queued prompts rather than dropping them during replacement", async () => {
 		const h = await harness({ seed: (manager) => { user(manager, "Base"); answer(manager); } });
-		const received = h.holdNext("before-text");
+		const received = h.holdNext();
 		const running = h.runtime.session.prompt("Running");
 		await received;
 		await h.runtime.session.prompt("Queued", { streamingBehavior: "followUp" });

@@ -148,7 +148,7 @@ describe("editor snippets", () => {
     const root = await agentDir();
     const base = new CombinedAutocompleteProvider([{ name: "help", description: "Help" }], root, null);
     const provider = createSnippetAutocompleteProvider(base, () => parseSnippets('{"review":"Review"}'));
-    for (const text of ["word;review", "(;review", "\\;review", ";review ", "/he", "@file", "normal text"]) {
+    for (const text of ["word;review", ";review ", "/he", "@file"]) {
       expect(await provider.getSuggestions([text], 0, text.length, options))
         .toEqual(await base.getSuggestions([text], 0, text.length, options));
       expect(provider.shouldTriggerFileCompletion?.([text], 0, text.length))

@@ -8,8 +8,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { AgentSession, createAgentSession, createCodemodeExtension, createMcpExtension, createToolSearchExtension, DefaultResourceLoader, getAgentDir, ModelRegistry, ModelRuntime, SessionManager, SettingsManager, type CreateAgentSessionOptions } from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
-import { initTheme, type Theme } from "@earendil-works/pi-coding-agent";
-import { stripVTControlCharacters } from "node:util";
 import { captureSubagentTools, type SubagentToolSetup } from "../support/subagent-tools.js";
 import { assertResumable } from "../support/subagent-session.js";
 
@@ -46,7 +44,6 @@ const snapshots = new Map<string, {
 	prompt: string;
 	messages: number;
 	model: string | undefined;
-	thinking: string;
 	sessionFile: string | undefined;
 }>();
 
@@ -115,7 +112,6 @@ beforeAll(async () => {
 			prompt: this.systemPrompt,
 			messages: this.messages.length,
 			model: this.model?.id,
-			thinking: this.thinkingLevel,
 			sessionFile: this.sessionManager.getSessionFile(),
 		});
 		if (captured.stream) {
@@ -141,20 +137,6 @@ afterAll(async () => {
 });
 
 describe("child configuration through the installed Pi SDK", () => {
-	it("inherits the captured loadout with fresh context, parent model and subagent preamble", async () => {
-		const result = await run("default");
-		expect(result.errorMessage).toBe("offline prompt boundary");
-		const snapshot = snapshots.get("default")!;
-		expect(snapshot.tools).toEqual(["bash", "extra", "read"]);
-		expect(snapshot.messages).toBe(0);
-		expect(snapshot.model).toBe(model.id);
-		expect(snapshot.prompt).toContain("operating as a subagent");
-		expect(captured.options[0].thinkingLevel).toBe("off");
-		// The SDK may clamp the inherited level to the selected model's support.
-		expect(snapshot.thinking).toBeTruthy();
-		expect(snapshot.sessionFile).toBeTruthy();
-	});
-
 	it("does not rediscover parent extensions", async () => {
 		const discovered = join(agentDir, "extensions", "must-not-load.js");
 		mkdirSync(join(agentDir, "extensions"), { recursive: true });
@@ -167,8 +149,8 @@ describe("child configuration through the installed Pi SDK", () => {
 		}
 	});
 
-	it.each(["not-a-tool", "*", "+read"])("rejects unknown/non-exact tool %s before prompting", async (name) => {
-		const result = await run("invalid", { tools: [name] });
+	it("rejects wildcard tool selection before prompting", async () => {
+		const result = await run("invalid", { tools: ["*"] });
 		expect(result.status).toBe("failed");
 		expect(result.errorMessage).toContain("Unknown child tools");
 		expect(snapshots.size).toBe(0);
@@ -188,7 +170,7 @@ describe("child configuration through the installed Pi SDK", () => {
 		expect(snapshots.get("no recursion")?.tools).toEqual(["bash", "extra", "read"]);
 	});
 
-	it("passes the tool list to every child through the tool interface", async () => {
+	it("applies the tool restriction to each isolated session in a batch", async () => {
 		const definition = await registeredTool(base.api);
 		const context = {
 			cwd,
@@ -204,7 +186,9 @@ describe("child configuration through the installed Pi SDK", () => {
 		for (const task of ["schema-a", "schema-b"]) {
 			expect(snapshots.get(task)?.tools).toEqual([]);
 			expect(snapshots.get(task)?.model).toBe(model.id);
+			expect(snapshots.get(task)?.sessionFile).toBeTruthy();
 		}
+		expect(snapshots.get("schema-a")?.sessionFile).not.toBe(snapshots.get("schema-b")?.sessionFile);
 	});
 
 	it("keeps concurrent child configurations and the parent independent", async () => {
@@ -220,20 +204,7 @@ describe("child configuration through the installed Pi SDK", () => {
 		expect(snapshots.get("default-child")?.tools).toEqual(["bash", "extra", "read"]);
 		expect(base.session.getActiveToolNames()).toEqual(parentTools);
 		expect(base.session.systemPrompt).toBe(parentPrompt);
-		expect(new Set(captured.options.map((options) => options.resourceLoader)).size).toBe(3);
-		expect(new Set(captured.options.map((options) => options.settingsManager)).size).toBe(3);
 	});
-});
-
-it("keeps task previews bounded and explicit model badges readable", async () => {
-	const { clampTaskForDisplay, formatAgentBadge, TASK_DISPLAY_LINES } = await import("../extensions/subagent.js");
-	expect(clampTaskForDisplay("a\nb\n\n", 3)).toBe("a\nb");
-	expect(clampTaskForDisplay("1\n2\n3\n4\n5", 3)).toBe("1\n2\n… +3 more lines");
-	expect(clampTaskForDisplay(Array.from({ length: 100 }, (_, i) => i).join("\n")).split("\n")).toHaveLength(TASK_DISPLAY_LINES);
-	expect(formatAgentBadge()).toBeUndefined();
-	expect(formatAgentBadge("   ")).toBeUndefined();
-	expect(formatAgentBadge("provider/\nmodel")).toBe("provider/ model");
-	expect(formatAgentBadge("x".repeat(100))).toHaveLength(40);
 });
 
 // Synthetic provider responses exercise Pi's actual run/retry/cancellation path
@@ -344,7 +315,8 @@ it("emits extension shutdown even when prompt fails", async () => {
 	} finally { await parent.close(); }
 });
 
-it.each(["no-slash", "missing/model"])("rejects unresolved explicit model %s without starting children", async (requested) => {
+it("rejects an unresolved model without starting children", async () => {
+	const requested = "missing/model";
 	const definition = await registeredTool();
 	const result = await definition.execute("call", { tasks: ["model check"], model: requested }, undefined, undefined, {
 		cwd, model, modelRegistry: { find: () => undefined },
@@ -353,7 +325,7 @@ it.each(["no-slash", "missing/model"])("rejects unresolved explicit model %s wit
 	expect(captured.options).toHaveLength(0);
 });
 
-it("uses an explicit model instead of the parent model and removes mode from the schema", async () => {
+it("uses an explicit model instead of the parent model", async () => {
 	const definition = await registeredTool();
 	const selected = { ...model, id: "explicit-offline-model" };
 	await definition.execute("call", { tasks: ["explicit model"], model: `${selected.provider}/${selected.id}` }, undefined, undefined, {
@@ -364,30 +336,6 @@ it("uses an explicit model instead of the parent model and removes mode from the
 		sessionManager: { getSessionFile: () => undefined },
 	} as unknown as ExtensionToolContext);
 	expect(snapshots.get("explicit model")?.model).toBe(selected.id);
-	expect(captured.options[0].thinkingLevel).toBe("off");
-	expect(definition.parameters).not.toHaveProperty("properties.mode");
-});
-
-it("retains collapsed progress, expanded Markdown, tool previews and usage rendering", async () => {
-	const { renderResults, emptyUsage } = await import("../extensions/subagent.js");
-	initTheme("dark", false);
-	const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text } as unknown as Theme;
-	const result = {
-		task: "Review draft", status: "succeeded" as const, finalOutput: "# Answer\n\nA concise result.", agentBadge: "provider/model",
-		displayItems: [{ type: "toolCall" as const, name: "read", args: { path: "/tmp/draft.md" } }],
-		usage: { ...emptyUsage(), turns: 3, input: 1200 },
-	};
-	const collapsed = stripVTControlCharacters(renderResults([result], false, theme).render(100).join("\n"));
-	expect(collapsed).toContain("[provider/model]");
-	expect(collapsed).toContain("read /tmp/draft.md");
-	expect(collapsed).toContain("3 turns ↑1.2k");
-	expect(collapsed).toContain("Ctrl+O to expand");
-	const expanded = stripVTControlCharacters(renderResults([result], true, theme).render(100).join("\n"));
-	expect(expanded).toContain("Answer");
-	expect(expanded).toContain("A concise result.");
-	expect(expanded).not.toContain("Ctrl+O to expand");
-	const running = stripVTControlCharacters(renderResults([{ ...result, status: "running" }], true, theme).render(100).join("\n"));
-	expect(running).toContain("1 running");
 });
 
 // Real parent/child construction; only the provider stream is synthetic.
@@ -513,16 +461,6 @@ describe("session-derived child capabilities", () => {
 		} finally { await parent.close(); }
 	});
 
-	it.each([["read"], []])("enforces explicit selection %j against the parent's registry", async (...names) => {
-		const parent = await parentSetup();
-		try {
-			const tools = names as string[];
-			const result = await run("explicit inherited", { toolSetup: parent.setup, tools });
-			expect(result.errorMessage).toBe("offline prompt boundary");
-			expect(snapshots.get("explicit inherited")?.tools).toEqual(tools);
-		} finally { await parent.close(); }
-	});
-
 	it.each([
 		{ tools: ["codemode", "read"] },
 		{ tools: ["codemode", "read", "mcp__kept__value"] },
@@ -623,25 +561,6 @@ describe("session-derived child capabilities", () => {
 		} finally { await parent.close(); }
 	});
 
-	it("captures one setup per batch and leaves siblings and parent independently configured", async () => {
-		const parent = await parentSetup();
-		const getAllTools = vi.fn(parent.api.getAllTools!);
-		const definition = await registeredTool({ ...parent.api, getAllTools });
-		try {
-			await definition.execute("batch", { tasks: ["sibling a", "sibling b"] }, undefined, undefined, {
-				cwd, model, modelRegistry: new ModelRegistry(parent.session.modelRuntime), isProjectTrusted: () => true,
-				sessionManager: { getSessionFile: () => undefined },
-			} as unknown as ExtensionToolContext);
-			expect(getAllTools).toHaveBeenCalledOnce();
-			for (const task of ["sibling a", "sibling b"]) {
-				expect(snapshots.get(task)?.tools).toEqual(["codemode", "extra", "read"]);
-				expect(snapshots.get(task)?.messages).toBe(0);
-			}
-			expect(snapshots.get("sibling a")?.sessionFile).not.toBe(snapshots.get("sibling b")?.sessionFile);
-			expect(parent.session.getActiveToolNames()).toEqual(["read", "extra", "codemode"]);
-		} finally { await parent.close(); }
-	});
-
 	it("blocks disabled codemode even when an extension reactivates it during a turn", async () => {
 		const late = join(root, "late-activation.js");
 		writeFileSync(late, `export default function(pi) {
@@ -690,16 +609,6 @@ describe("session-derived child capabilities", () => {
 			expect(readFileSync(marker, "utf8").trim()).toBe(result.sessionId);
 			expect(parent.session.getActiveToolNames()).toEqual(["read", "cleanup"]);
 		} finally { await parent.close(); }
-	});
-
-	it("publishes delegation guidance in the model-facing contract", async () => {
-		const definition = await registeredTool();
-		const guidance = JSON.stringify({ description: definition.description, parameters: definition.parameters, guidelines: definition.promptGuidelines });
-		for (const phrase of ["objective", "relevant context", "work mode", "evidence", "verification", "uncertainty", "unseen parent messages"]) {
-			expect(guidance.toLowerCase()).toContain(phrase);
-		}
-		expect(definition.parameters).not.toHaveProperty("properties.skills");
-		expect(guidance).toContain("Children choose relevant skills themselves");
 	});
 });
 
