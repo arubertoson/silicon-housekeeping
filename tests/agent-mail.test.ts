@@ -93,10 +93,21 @@ rexTest("both Pis can reload while reports arrive at the original inbox", async 
 		} });
 		expect(parent.address()).toBe(original);
 	}
+	// An inbox parked by the pre-merge extension only had bridge.close().
+	const manager = parent.session.extensionRunner.createContext().sessionManager;
+	await parent.session.reload({ beforeSessionStart: async () => {
+		const parked = Reflect.get(globalThis, Symbol.for("silicon-housekeeping:inbox-reload")).get(manager);
+		delete parked.inbox.protocol;
+		delete parked.inbox.close;
+	} });
+	await vi.waitFor(() => expect(parent.address()).toBeTruthy());
+	expect(parent.address()).not.toBe(original);
+	expect(await child.send("old address")).not.toBe(RECEIVED);
 	await parent.session.prompt("/inbox");
 	expect(parent.select.mock.calls[0]?.[1]).toEqual(["1. before", "2. during", "3. again"]);
+	const upgraded = parent.address()!;
 	await parent.session.extensionRunner.emit({ type: "session_shutdown", reason: "new" });
-	expect(await child.send("stale")).not.toBe(RECEIVED);
+	expect(await sendMail(upgraded, "stale")).not.toBe(RECEIVED);
 });
 
 rexTest("a pending export leaves the inbox responsive and replies only to its own request", async () => {

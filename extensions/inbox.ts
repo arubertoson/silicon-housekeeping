@@ -97,6 +97,8 @@ export default function inbox(pi: ExtensionAPI) {
 		if (saved) {
 			reloading.delete(manager);
 			clearTimeout(saved.expiry);
+			// Pre-merge inboxes stored cleanup only on the Rex bridge.
+			saved.inbox.close ??= saved.inbox.bridge.close;
 			if (event.reason === "reload" && saved.inbox.session === manager.getSessionId()) active = saved.inbox;
 			else saved.inbox.close();
 		}
