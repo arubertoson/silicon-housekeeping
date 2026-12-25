@@ -4,6 +4,7 @@ import { Value } from "typebox/value";
 import { Text } from "@earendil-works/pi-tui";
 import { applyChanges, emptyCanvas, type Canvas } from "./canvas.ts";
 import { communication, EXPORT_CHANNEL, type Reply } from "./communication.ts";
+import { mergeView, type MergeReport } from "./thread-merge-view.ts";
 
 const EXPORT = "export_threads";
 const IMPORT = "merge_threads";
@@ -37,7 +38,7 @@ export function reconcile(current: Canvas | undefined, brief: Brief, plan: Stati
 	const base = current ?? applyChanges(emptyCanvas(), { add: plan.local ?? [] });
 	const add = [];
 	const update = new Map<number, string>();
-	const changes = [];
+	const changes: MergeReport["changes"] = [];
 	for (const [index, decision] of plan.decisions.entries()) {
 		const { row, into, summary, separate, conflict } = decision;
 		if (row !== index + 1) throw new Error("Decisions must cover every row in order.");
@@ -47,17 +48,21 @@ export function reconcile(current: Canvas | undefined, brief: Brief, plan: Stati
 			if (separate || !summary || !base.threads.some(thread => thread.id === into)) throw new Error("Invalid consolidation.");
 			if (update.has(id) && update.get(id) !== summary) throw new Error(`Use one combined summary for #${id}.`);
 			update.set(id, summary);
-			changes.push(`Consolidated “${source.title}” into #${id}`);
 		} else {
 			add.push({ title: source.title, summary: summary ?? source.summary });
-			changes.push(separate ? `Kept separate #${id} — ${separate}` : `Added #${id} ${source.title}`);
 		}
-		if (conflict) changes.push(`Conflict #${id} — ${conflict}`);
+		changes.push({ id, title: source.title, consolidated: into !== undefined, separate, conflict });
 	}
 	const canvas = applyChanges(base, { add, update: Array.from(update, ([id, summary]) => ({ id, summary })) });
 	const list = canvas.threads.map(thread => `#${thread.id} ${thread.title}${thread.summary ? ` — ${thread.summary}` : ""}`);
-	const report = [`${add.length} added · ${plan.decisions.length - add.length} consolidated`, ...changes, "", "Threads", ...list].join("\n");
-	return { canvas, report: report.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, " ") };
+	const lines = [`${add.length} added · ${changes.length - add.length} consolidated`];
+	for (const { id, title, consolidated, separate, conflict } of changes) {
+		if (consolidated) lines.push(`Consolidated “${title}” into #${id}`);
+		else lines.push(separate ? `Kept separate #${id} — ${separate}` : `Added #${id} ${title}`);
+		if (conflict) lines.push(`Conflict #${id} — ${conflict}`);
+	}
+	const report = [...lines, "", "Threads", ...list].join("\n");
+	return { canvas, changes, report: report.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, " ") };
 }
 
 function checkCoverage(canvas: Canvas | undefined, brief: Brief) {
@@ -110,22 +115,25 @@ export function registerMerge(pi: ExtensionAPI, current: () => Canvas | undefine
 		if (running) clear();
 	});
 
-	pi.registerTool({
+	pi.registerTool<typeof planSchema, MergeReport>({
 		name: IMPORT, label: "Merge threads", defaultActive: false, exposure: "model-only",
 		description: "Reconcile each row once in order. Only specify into for a certain match. Ends the turn.",
 		parameters: planSchema, renderShell: "self", renderCall: invisible,
-		renderResult(result) {
+		renderResult(result, { expanded }, theme) {
+			if (result.details?.changes) return mergeView(result.details, expanded, theme);
+			// Older saved merges and errors only carry plain text.
 			const content = result.content[0];
 			return new Text(content?.type === "text" ? content.text : "Merge failed.", 0, 0);
 		},
 		async execute(_id, plan, signal, _update, ctx) {
 			if (!running || pending?.tool !== IMPORT) throw new Error("No import requested.");
 			signal?.throwIfAborted();
-			const { canvas, report } = reconcile(current(), pending.brief, plan);
+			const { canvas, changes, report } = reconcile(current(), pending.brief, plan);
+			const details = { name: pending.name, changes, threads: canvas.threads };
 			const text = `Merged ${pending.name}\n${report}\nNext ID: ${canvas.nextId}.`;
 			save(canvas, ctx);
 			pending = undefined;
-			return { content: [{ type: "text", text }], details: {}, terminate: true };
+			return { content: [{ type: "text", text }], details, terminate: true };
 		},
 	});
 

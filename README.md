@@ -104,7 +104,9 @@ budget (900,000 bytes) fail without a partial import. The source runs a hidden m
 turn without changing its canvas. The destination keeps the brief in context,
 consolidates clear overlaps, and shows the resulting list, conflicts and
 reasons for keeping similar threads separate. This is a one-time import,
-not synchronization. Running it again requests a new full brief.
+not synchronization. Press **Ctrl+O** to expand the merge summary into
+the full grouped report and unified thread list.
+Running it again requests a new full brief.
 
 After `/threads handoff <id>`, run `/threads return` in the child to send a
 recap and unresolved threads to the launching Pi's `/inbox`. No active canvas

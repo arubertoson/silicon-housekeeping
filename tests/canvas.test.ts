@@ -9,6 +9,10 @@ import {
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { Component, TUI } from "@earendil-works/pi-tui";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import { mergeView, type MergeReport } from "../support/thread-merge-view.ts";
+import { testTheme } from "./theme-fixture.ts";
 import { applyChanges, CANVAS_ENTRY, emptyCanvas } from "../support/canvas.ts";
 import { canvasPane } from "../support/canvas-pane.ts";
 import { watchFocus } from "../support/canvas-focus.ts";
@@ -32,6 +36,25 @@ it("keeps ambiguous thoughts separate and rejects incomplete or destructive impo
 	expect(canvas).toMatchObject({ focus: 1, threads: [{ id: 1, summary: "Baseline" }, { id: 3, summary: "Storage limits" }] });
 	expect(report).toContain(first.separate);
 	expect(report).toContain(second.conflict);
+});
+
+it("keeps conflicts visible and expands all merge reasons and summaries within the terminal width", () => {
+	const report: MergeReport = {
+		name: "Testing",
+		changes: [1, 2, 3].map(id => ({ id, title: `Title ${id}`, consolidated: false,
+			separate: `Different scope ${id}`, conflict: id === 3 ? "Two competing decisions" : undefined })),
+		threads: [{ id: 3, title: "Title 3", summary: "A longer summary with a wide character 界 at the end" }],
+	};
+	const theme = testTheme();
+	const compact = stripVTControlCharacters(mergeView(report, false, theme).render(60).join("\n"));
+	expect(compact).toContain("Two competing decisions");
+	expect(compact).not.toContain("Different scope 3");
+	expect(compact).not.toContain("A longer summary");
+	const expanded = mergeView(report, true, theme).render(30);
+	expect(expanded.every(line => visibleWidth(line) <= 30)).toBe(true);
+	const full = stripVTControlCharacters(expanded.join("\n"));
+	expect(full).toContain("Different scope 3");
+	expect(full.replace(/\s+/g, " ")).toContain(report.threads[0].summary);
 });
 
 it("rejects a partial edit and preserves identity across merging and pruning", () => {
