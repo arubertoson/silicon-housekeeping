@@ -46,8 +46,19 @@ export default function sessionName(pi: ExtensionAPI) {
 		}
 	}
 
-	pi.on("session_start", (_event, ctx) => {
+	pi.on("session_start", (event, ctx) => {
 		active = ctx;
+		// Split children start in a different process. Consume launch-only hints
+		// before they can leak to shells, reloads or nested sessions.
+		const title = process.env.PI_SESSION_TITLE;
+		const fork = event.reason === "fork" || (event.reason === "startup" && process.env.PI_SESSION_FORK === "1");
+		delete process.env.PI_SESSION_TITLE;
+		delete process.env.PI_SESSION_FORK;
+		if (event.reason === "startup" && title) nameSession(pi, ctx, title, "workflow", fork);
+		else if (fork) {
+			const parent = pi.getSessionName() || snapshot(ctx).fallback || "Discussion";
+			nameSession(pi, ctx, `Fork · ${parent}`, "provisional", true);
+		}
 		check(ctx, false);
 	});
 	pi.on("session_tree", (_event, ctx) => {

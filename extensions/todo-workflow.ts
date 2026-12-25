@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { NAME_HINT } from "../support/session-name.ts";
 
 const HINT =
   "For multi-step features or TODOs, use the `outside-in-workflow` skill. " +
@@ -23,8 +24,6 @@ export default function todoWorkflow(pi: ExtensionAPI): void {
     if (event.toolName !== "todo" || event.isError) return;
     const details = event.details as ClaimDetails | undefined;
     if (details?.action !== "claim" || details.error || !details.todo?.id) return;
-    const current = pi.getSessionName();
-    if (current && !current.startsWith("TODO-")) return;
-    pi.setSessionName(`TODO-${details.todo.id} ${details.todo.title ?? ""}`.trim());
+    pi.events.emit(NAME_HINT, `TODO-${details.todo.id} ${details.todo.title ?? ""}`.trim());
   });
 }

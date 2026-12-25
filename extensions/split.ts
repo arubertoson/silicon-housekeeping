@@ -11,6 +11,7 @@ import { Type } from "typebox";
 import { listPeers } from "../support/agent-mail.ts";
 import { planLaunch } from "../support/rex-sidebar.ts";
 import { backgroundName, parentAddress, SPLIT_CHANNEL, type Placement, type SplitDirection, type SplitRequest, type SplitResult } from "../support/split.ts";
+import { shortName } from "../support/session-name.ts";
 import { assertResumable, completedSubagents } from "../support/subagent-session.ts";
 
 function rexReply(stdout: string): Record<string, unknown> {
@@ -247,7 +248,10 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			const path = process.env.PATH;
 			const searchPath = path === undefined ? undefined : [...new Set(path.split(delimiter))].join(delimiter);
 			const marker = background ? randomUUID() : undefined;
-			const env = { PATH: searchPath, PI_AGENT_PARENT: parent, PI_AGENT_LAUNCH: marker };
+			const title = marker ? shortName(backgroundName(marker, prompt ?? ""))
+				: request.kind === "fresh" && request.title ? shortName(request.title) : undefined;
+			const env = { PATH: searchPath, PI_AGENT_PARENT: parent, PI_AGENT_LAUNCH: marker,
+				PI_SESSION_TITLE: title, PI_SESSION_FORK: kind === "fork" ? "1" : undefined };
 			const block = { flavor: "com.superlogical.terminal.shell", options: { cwd, shell: "none", command, env } };
 			const args = marker ? ["api", "call", "session.new_block", JSON.stringify({
 				session_id: rexSession, idempotency_key: marker, ...block,
@@ -269,9 +273,9 @@ export default function splitExtension(pi: ExtensionAPI): void {
 				ids[0] === pane || (!background && (target ? reply.anchor_id !== target.anchor_id : typeof reply.window_id !== "string"))) {
 				throw new Error("Could not confirm that the Rex block opened.");
 			}
-			if (marker && parent) {
+			if (marker && parent && title) {
 				const [peer] = await listPeers(parent, signal, { marker, block: ids[0] }).catch(() => []);
-				const name = backgroundName(marker);
+				const name = title;
 				return { status: "launched", pane: ids[0], sessionFile: childFile, background: { name, recipient: peer?.to },
 					warning: peer ? undefined : `Rex created ${ids[0]} but Pi readiness is unconfirmed. Check Alt+W for ${name}. Do not retry automatically.` };
 			}

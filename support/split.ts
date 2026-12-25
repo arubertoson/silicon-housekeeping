@@ -5,7 +5,7 @@ export type SplitDirection = "right" | "left" | "below" | "above";
 export type Placement = "split" | SplitDirection | "tab" | "background";
 
 export type SplitRequest = { placement?: Placement } & (
-	| { kind: "fresh"; prompt?: string }
+	| { kind: "fresh"; prompt?: string; title?: string }
 	| { kind: "fork"; prompt?: string }
 	| { kind: "session"; sessionFile: string; prompt?: string }
 );
@@ -18,8 +18,8 @@ export type SplitResult =
 type SplitLauncher = (request: SplitRequest, ctx: ExtensionContext) => Promise<SplitResult>;
 
 /** Use the same short name in the launcher notice and the Alt+W picker. */
-export function backgroundName(marker: string) {
-	return `Background ${marker.slice(0, 8)}`;
+export function backgroundName(marker: string, assignment: string) {
+	return `Background ${marker.slice(0, 8)} · ${assignment}`;
 }
 
 /** @internal Synchronous service lookup on Pi's shared extension event bus. */

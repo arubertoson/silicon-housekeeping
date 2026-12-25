@@ -153,7 +153,7 @@ it("keeps the fork's cached context stable and hands off only the selected discu
 	await fork.prompt("/threads handoff 1");
 	await vi.waitFor(() => expect(fork.isStreaming).toBe(false));
 	expect(prompts).toHaveLength(4);
-	expect(launches).toEqual([{ kind: "fresh", placement: "split", prompt: expect.stringContaining("Keep the compact strip.") }]);
+	expect(launches).toEqual([{ kind: "fresh", placement: "split", title: "Fork", prompt: expect.stringContaining("Keep the compact strip.") }]);
 	expect(launches[0].prompt).toContain("Fork");
 	expect(launches[0].prompt).toContain("Do not edit files");
 	expect(launches[0].prompt).not.toContain("Previous discussion");
