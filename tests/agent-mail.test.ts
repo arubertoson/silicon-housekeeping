@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { createAgentSession, DefaultResourceLoader, type ExtensionAPI, type ExtensionUIContext, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { expect, onTestFinished, vi } from "vitest";
-import { listPeers, RECEIVED, receiveMail, sendMail, sendToLauncher, takeParent } from "../support/agent-mail.ts";
+import { listPeers, RECEIVED, receiveMail, requestBrief, sendMail, sendToLauncher, takeParent, type Reply } from "../support/agent-mail.ts";
 import { parentAddress } from "../support/split.ts";
 import { privateRex, rexTest } from "./private-rex.ts";
 
@@ -96,4 +96,23 @@ rexTest("both Pis can reload while reports arrive at the original inbox", async 
 	expect(parent.select.mock.calls[0]?.[1]).toEqual(["1. before", "2. during", "3. again"]);
 	await parent.session.extensionRunner.emit({ type: "session_shutdown", reason: "new" });
 	expect(await child.send("stale")).not.toBe(RECEIVED);
+});
+
+rexTest("a pending export leaves the inbox responsive and replies only to its own request", async () => {
+	await privateRex();
+	const prepare = vi.fn<(reply: Reply) => void>();
+	const source = receiveMail(() => ({ project: "test", conversation: "Source" }), () => true, vi.fn(), undefined, prepare);
+	onTestFinished(() => source.close());
+	await vi.waitFor(() => expect(source.address).toBeTruthy());
+	const to = source.address!;
+	const signal = AbortSignal.timeout(4500);
+	await expect(requestBrief(`${to.split("/")[0]}/00000000-0000-0000-0000-000000000000`, signal)).rejects.toThrow("unavailable");
+	expect(prepare).not.toHaveBeenCalled();
+	const result = requestBrief(to, signal);
+	await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+	expect(await sendMail(to, "Independent report")).toBe(RECEIVED);
+	await expect(requestBrief(to, signal)).rejects.toThrow("busy");
+	const brief = "A 🐈\n".repeat(75000);
+	prepare.mock.calls[0][0](brief);
+	expect((await result) === brief).toBe(true);
 });
