@@ -16,6 +16,7 @@ import { planLaunch } from "../support/rex-sidebar.ts";
 import { SPLIT_CHANNEL, type SplitRequest } from "../support/split.ts";
 import { privateRex, rexTest } from "./private-rex.ts";
 import { reconcile } from "../support/thread-merge.ts";
+import { listPeers } from "../support/agent-mail.ts";
 
 it("keeps ambiguous thoughts separate and rejects incomplete or destructive imports", () => {
 	const local = applyChanges(emptyCanvas(), { add: ["Cache", "Old"], remove: [2], focus: 1 });
@@ -228,3 +229,60 @@ rexTest("one sidebar follows focus without taking over the /split layout", async
 		other.close();
 	}
 }, 12000);
+
+rexTest("one destination command brings a large brief across live sessions without editing the source", async () => {
+	await privateRex();
+	const root = process.env.HOME!;
+	vi.stubEnv("PI_CODING_AGENT_DIR", root);
+	vi.stubEnv("REX_BLOCK", "block:test");
+	const runtime = await ModelRuntime.create({ authPath: join(root, "auth.json"), modelsPath: null, refreshOnCreate: false });
+	const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+	runtime.registerProvider("test", {
+		api: "openai-completions", baseUrl: "http://127.0.0.1:1", apiKey: "offline",
+		models: [{ id: "local", name: "Local", reasoning: false, input: ["text"], contextWindow: 100000, maxTokens: 10000, cost }],
+	});
+	const prompts: string[] = [];
+	const context = "x".repeat(17000) + "Keep the baseline because of prompt reuse.";
+	runtime.streamSimple = (model, request) => {
+		prompts.push(JSON.stringify(request.messages));
+		const stream = createAssistantMessageEventStream();
+		const exporting = prompts.length === 1;
+		stream.push({ type: "done", reason: "toolUse", message: {
+			role: "assistant", api: model.api, provider: model.provider, model: model.id, stopReason: "toolUse",
+			content: [{ type: "toolCall", id: `step${prompts.length}`, name: exporting ? "export_threads" : "merge_threads",
+				arguments: exporting ? { threads: [{ id: 1, title: "Cache", summary: "Reuse", context }] } : { decisions: [{ row: 1 }] } }],
+			timestamp: Date.now(), usage: { ...cost, totalTokens: 0, cost: { ...cost, total: 0 } },
+		} });
+		return stream;
+	};
+	const notify = vi.fn();
+	async function open(name: string) {
+		const manager = SessionManager.inMemory(root);
+		manager.appendSessionInfo(name);
+		manager.appendCustomEntry(CANVAS_ENTRY, applyChanges(emptyCanvas(), { add: [name] }));
+		const settingsManager = SettingsManager.inMemory({ retry: { enabled: false }, cacheWarming: "off" });
+		const loader = new DefaultResourceLoader({ cwd: root, agentDir: root, settingsManager, noExtensions: true,
+			noSkills: true, noPromptTemplates: true, noThemes: true,
+			additionalExtensionPaths: ["canvas", "inbox"].map(file => fileURLToPath(new URL(`../extensions/${file}.ts`, import.meta.url))),
+		});
+		await loader.reload();
+		const { session } = await createAgentSession({ cwd: root, agentDir: root, modelRuntime: runtime, settingsManager,
+			resourceLoader: loader, sessionManager: manager, model: runtime.getModel("test", "local"), thinkingLevel: "off" });
+		onTestFinished(async () => {
+			await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			session.dispose();
+		});
+		const ui: Partial<ExtensionUIContext> = { notify, setStatus: vi.fn(), setWidget: vi.fn() };
+		await session.bindExtensions({ mode: "tui", uiContext: ui as ExtensionUIContext });
+		return { session, edits: () => manager.getBranch().filter(item => item.type === "custom" && item.customType === CANVAS_ENTRY) };
+	}
+	const source = await open("Cache");
+	const main = await open("Main");
+	await vi.waitFor(async () => expect(await listPeers("none")).toHaveLength(2));
+	await main.session.prompt("/threads merge Cache");
+	await vi.waitFor(() => expect(main.edits(), JSON.stringify(notify.mock.calls)).toHaveLength(2));
+	expect(main.edits()[1]).toMatchObject({ data: { threads: [{ id: 1, title: "Main" }, { id: 2, title: "Cache" }] } });
+	expect(source.edits()).toHaveLength(1);
+	expect(prompts).toHaveLength(2);
+	expect(prompts[1]).toContain(context);
+});

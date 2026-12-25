@@ -77,6 +77,16 @@ unread reports and return address. Switching conversations or exiting drops
 pending reports and invalidates that Pi's inbox address. If delivery
 is uncertain, check `/inbox` before requesting another send.
 
+Run `/threads merge` in the destination Pi to pick a live source across
+projects, or `/threads merge <source>` with its exact conversation name or
+short registration ID. Both Pis need the canvas and inbox extensions loaded
+and must be idle. Rex discovers sessions; a private same-user Unix socket
+carries the brief separately from `/inbox`. The source runs a hidden model
+turn without changing its canvas. The destination keeps the brief in context,
+consolidates clear overlaps, and shows the resulting list, conflicts and
+reasons for keeping similar threads separate. This is a one-time import,
+not synchronization. Running it again requests a new full brief.
+
 After `/threads handoff <id>`, run `/threads return` in the child to send a
 recap and unresolved threads to the launching Pi's `/inbox`. No active canvas
 is required. If the parent link is missing or delivery

@@ -70,13 +70,18 @@ export default function canvasExtension(pi: ExtensionAPI) {
 		},
 	});
 
+	function save(next: Canvas, ctx: ExtensionContext) {
+		pi.appendEntry(CANVAS_ENTRY, next);
+		if (!current) return activate(next, ctx);
+		current = next;
+		pane?.update(next);
+		strip?.update(next);
+	}
+
 	const handoff = registerHandoff(pi, () => current);
-	registerMerge(pi, () => current, (canvas, ctx) => {
-		pi.appendEntry(CANVAS_ENTRY, canvas);
-		activate(canvas, ctx);
-	});
+	const merge = registerMerge(pi, () => current, save);
 	pi.registerCommand("threads", {
-		description: "Start or toggle threads (Alt+C). /threads handoff <id> opens a discussion; /threads return reports back. /threads sidebar opens the Rex view.",
+		description: "Start or toggle threads (Alt+C). /threads merge [source], handoff <id>, return or sidebar.",
 		getArgumentCompletions(prefix) {
 			const input = prefix.trimStart();
 			const handoff = /^handoff\s+(.*)$/.exec(input);
@@ -88,6 +93,7 @@ export default function canvasExtension(pi: ExtensionAPI) {
 			}
 			return [
 				{ value: "handoff ", label: "handoff", description: "Choose a thread for a fresh discussion" },
+				{ value: "merge", label: "merge", description: "Bring threads from another live Pi into this session" },
 				{ value: "return", label: "return", description: "Send a recap and open threads to the launching Pi" },
 				{ value: "sidebar", label: "sidebar", description: "Open the shared Rex sidebar" },
 			].filter(item => item.label.startsWith(input));
@@ -96,12 +102,14 @@ export default function canvasExtension(pi: ExtensionAPI) {
 			const sidebar = args.trim() === "sidebar";
 			const match = /^handoff\s+([1-9]\d*)$/.exec(args.trim());
 			const returning = args.trim() === "return";
-			if (args.trim() && !sidebar && !match && !returning) return ctx.ui.notify("Usage: /threads [sidebar | handoff <id> | return]", "warning");
+			const merging = /^merge(?:\s+(.+))?$/.exec(args.trim());
+			if (args.trim() && !sidebar && !match && !returning && !merging) return ctx.ui.notify("Usage: /threads [sidebar | handoff <id> | return | merge [source]]", "warning");
 			if (strip && !args.trim()) return strip.toggle();
 			if (!ctx.isIdle()) return ctx.ui.notify("Wait for the current turn to finish.", "warning");
 			if (returning) return handoff("return", ctx);
 			const block = process.env.REX_BLOCK;
 			if (ctx.mode !== "tui" || !block) return ctx.ui.notify("/threads requires interactive Pi inside Rex.", "warning");
+			if (merging) return merge(merging[1] ?? "", ctx);
 			if (match) return handoff(Number(match[1]), ctx);
 			const initial = !current;
 			const canvas = current ?? emptyCanvas();
@@ -144,14 +152,11 @@ export default function canvasExtension(pi: ExtensionAPI) {
 		renderResult(_result, _options, theme, context) {
 			return context.isError ? new Text(theme.fg("error", "Canvas update failed"), 0, 0) : invisible();
 		},
-		async execute(_id, changes, signal) {
+		async execute(_id, changes, signal, _update, ctx) {
 			if (!current) throw new Error("Canvas not active.");
 			signal?.throwIfAborted();
 			const next = applyChanges(current, changes);
-			pi.appendEntry(CANVAS_ENTRY, next);
-			current = next;
-			pane?.update(next);
-			strip?.update(next);
+			save(next, ctx);
 			const text = `Canvas updated. Focus: ${next.focus ?? "none"}. Next ID: ${next.nextId}.`;
 			return { content: [{ type: "text", text }], details: {}, terminate: true };
 		},
