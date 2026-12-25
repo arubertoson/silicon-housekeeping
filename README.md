@@ -51,6 +51,22 @@ tmux fallback uses `dev-workspace`; its old agent overview expects a status
 publisher that this configuration no longer provides. Ordinary Pi, shell
 questions and in-process subagents do not require Rex.
 
+## Session names
+
+Interactive Pi uses the first prompt as a provisional title. After the first
+exchange, then every ten further user turns, it asks for a short title using
+bounded excerpts from the opening, recent discussion and current threads.
+It prefers the lowest estimated cost among scoped models on the same
+provider (available models if unscoped). This is a separate, potentially
+billable request, not a chat turn. If it fails, the existing name stays.
+Resuming or reloading an unnamed conversation needs just one catch-up call.
+
+Use `/name` to pin a title. Existing names without an ownership record are
+also protected. TODO claims, thread handoffs and background assignments
+provide workflow titles. A new fork starts with a derivative of its parent's
+name and can evolve independently.
+
+## Pi conversations in Rex
 ## Pi conversations in Rex
 
 Run `/reload` in interactive Pi on WSL. `/open` lets you pick a conversation
@@ -113,7 +129,7 @@ Ask for a report in the prompt; completion alone sends nothing.
 
 **Pi ready** means the new inbox answered, not that the task succeeded.
 If launch or readiness is uncertain, check Alt+W before launching again.
-Find **Background <id>** there, press Enter to visit and Alt+A to return
+Find **Background <id> · assignment** there, press Enter to visit and Alt+A to return
 and hide it. Reports arrive in `/inbox`. Reporting and closing the launching
 Pi both leave the child running; closing the launcher invalidates its inbox.
 

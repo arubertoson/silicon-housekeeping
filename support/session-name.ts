@@ -17,12 +17,16 @@ export function ownership(ctx: ExtensionContext) {
 	const entries = ctx.sessionManager.getEntries();
 	const title = entries.findLast(entry => entry.type === "session_info");
 	if (!title?.name?.trim()) return { kind: "missing", id: title?.id } as const;
-	const marker = entries.findLast(entry => entry.type === "custom" && entry.customType === OWNER);
+	const index = entries.findLastIndex(entry => entry.type === "custom" && entry.customType === OWNER);
+	const marker = entries[index];
 	const data = marker?.type === "custom" ? marker.data : undefined;
 	if (data && typeof data === "object" && "entry" in data && data.entry === title.id && "kind" in data &&
 		(data.kind === "automatic" || data.kind === "provisional" || data.kind === "workflow")) {
-		const elapsed = entries.slice(entries.lastIndexOf(marker!) + 1)
-			.filter(entry => entry.type === "message" && entry.message.role === "user").length;
+		let elapsed = 0;
+		for (let i = index + 1; data.kind === "automatic" && i < entries.length; i++) {
+			const entry = entries[i];
+			if (entry.type === "message" && entry.message.role === "user") elapsed++;
+		}
 		return { kind: data.kind, id: title.id, elapsed } as const;
 	}
 	return { kind: "manual", id: title.id } as const;
