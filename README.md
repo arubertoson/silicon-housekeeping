@@ -67,7 +67,6 @@ provide workflow titles. A new fork starts with a derivative of its parent's
 name and can evolve independently.
 
 ## Pi conversations in Rex
-## Pi conversations in Rex
 
 Run `/reload` in interactive Pi on WSL. `/open` lets you pick a conversation
 with ↑/↓ and a split or tab with ←/→. Enter opens it; Esc cancels.
@@ -81,6 +80,13 @@ with ↑/↓ and a split or tab with ←/→. Enter opens it; Esc cancels.
 Append a prompt after `fresh`, `fork` or the JSON-quoted session path, e.g.
 `/tab fresh Investigate the failing tests`. Rex focuses the new terminal in
 the same project session. These conversations share files, not a worktree copy.
+
+For `/split`, `/tab`, `/background` and `/threads handoff`, Pi sends the
+initial prompt as literal text through Rex (`pi.launch`) after the intended
+child registers. The prompt is not a command-line argument. Launching with
+a prompt needs a connected inbox. Only the matching child accepts it, once,
+before its first turn. If delivery is uncertain, check the new Pi before
+trying again. Ordinary messages and `/threads return` still require review.
 
 In a fresh or forked Pi, ask **“Summarize your findings and send them back.”**
 `agent_send(to: "parent", message)` puts a report in the launching Pi's
@@ -132,7 +138,7 @@ to copy the current branch instead. Both share the checkout. The model can
 use `agent_launch` with `kind` (`fresh` or `fork`) and `prompt` when asked.
 Ask for a report in the prompt; completion alone sends nothing.
 
-**Pi ready** means the new inbox answered, not that the task succeeded.
+**Pi ready** means the child accepted the prompt, not that the task succeeded.
 If launch or readiness is uncertain, check Alt+W before launching again.
 Find **Background <id> · assignment** there, press Enter to visit and Alt+A to return
 and hide it. Reports arrive in `/inbox`. Reporting and closing the launching

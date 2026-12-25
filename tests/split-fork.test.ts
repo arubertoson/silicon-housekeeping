@@ -8,7 +8,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import splitExtension from "../extensions/split.ts";
 import { COMMUNICATION } from "../support/communication.ts";
-import { listPeers } from "../support/agent-mail.ts";
+import { listPeers, sendPrompt } from "../support/agent-mail.ts";
 import { SUBAGENT_OWNER } from "../support/subagent-session.ts";
 
 const cleanup: (() => void)[] = [];
@@ -50,7 +50,11 @@ if (args[1] === "window" && args[2] === "inspect") {
 	console.log(JSON.stringify({ session_id: "session:project", block: { block_id: "block:source" } }));
 } else if (args[1] === "do") {
 	// An unrelated Pi answering discovery must not confirm this launch.
-	console.log(JSON.stringify({ block: "block:other", client: "client:other", registration: "a".repeat(36), project: "test", conversation: "test" }));
+	console.log(JSON.stringify({ block: scenario === "ready" ? "block:child" : "block:other", client: "client:other", registration: "a".repeat(36), project: "test", conversation: "test" }));
+} else if (args[3] === "client.perform") {
+	const request = JSON.parse(fs.readFileSync(0, "utf8"));
+	fs.writeFileSync(path.join(root, "delivered.json"), JSON.stringify(request));
+	console.log(JSON.stringify({ performed_by: request.client_id, result: { received: true } }));
 } else if (args[1] === "api" || args[1] === "run") {
 	if (scenario === "unknown") { console.error("placement failed after launch"); process.exit(1); }
 	const anchor_id = args[1] === "api" ? JSON.parse(args.at(-1)).anchor_id : undefined;
@@ -86,7 +90,7 @@ if (args[1] === "window" && args[2] === "inspect") {
 		extensionFactories: [splitExtension, (pi) => {
 			pi.events.on(COMMUNICATION, receive => {
 				const address = "client:source/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
-				if (typeof receive === "function") receive(manager.getSessionId(), { address, peers: listPeers.bind(null, address) });
+				if (typeof receive === "function") receive(manager.getSessionId(), { address, peers: listPeers.bind(null, address), sendPrompt });
 			});
 		}],
 	});
@@ -158,12 +162,19 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		expect(h.notices).toEqual([]);
 	});
 
-	it("the slash command passes an optional prompt as one literal argument", async () => {
-		const h = await harness();
+	it("delivers the literal prompt only after registration, never in the launch command", async () => {
+		const h = await harness("ready");
 		const prompt = "-inspect 'quoted paths'; do not run shell commands";
 		await h.session.prompt(`/split fork ${prompt}`);
 		const launch = h.calls()[1];
-		expect(JSON.parse(launch.at(-1)!).layout.block.options.command.slice(-2)).toEqual(["--", prompt]);
+		expect(JSON.stringify(h.calls())).not.toContain(prompt);
+		const { env } = JSON.parse(launch.at(-1)!).layout.block.options;
+		expect(env.PI_AGENT_TICKET).toBeTruthy();
+		expect(env.PI_AGENT_TICKET).not.toBe(env.PI_AGENT_LAUNCH);
+		expect(JSON.parse(readFileSync(join(h.root, "delivered.json"), "utf8"))).toMatchObject({
+			action: "pi.launch", args: { message: prompt, ticket: env.PI_AGENT_TICKET },
+		});
+		expect(h.notices).toEqual([]);
 		expect(h.files()).toHaveLength(2);
 		expect(h.errors).toEqual([]);
 	});
@@ -230,7 +241,8 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		expect(launches).toHaveLength(1);
 		const { options } = JSON.parse(launches[0].at(-1)!);
 		expect(options.env.PI_AGENT_PARENT).toMatch(/^client:source\//);
-		expect(options.command.slice(-2)).toEqual(["--", "Task: /quit"]);
+		expect(JSON.stringify(options)).not.toContain("/quit");
+		expect(h.calls().some(args => args[3] === "client.perform")).toBe(false);
 		const fork = SessionManager.open(options.command[options.command.indexOf("--session") + 1]);
 		expect(fork.getBranch().findLast(entry => entry.type === "message")).toMatchObject({ message: { content: "Selected branch" } });
 		expect(h.files()).toHaveLength(2);

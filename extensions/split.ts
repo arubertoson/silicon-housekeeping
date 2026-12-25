@@ -211,9 +211,9 @@ export default function splitExtension(pi: ExtensionAPI): void {
 				throw new Error(check.stderr.trim() || "Cannot locate the invoking Rex block.");
 			}
 			signal?.throwIfAborted();
-			const link = kind === "session" ? undefined : communication(pi, sessionId);
-			const parent = link?.address;
-			if (background && !parent) throw new Error("Background launch requires a connected Pi inbox.");
+			const link = communication(pi, sessionId);
+			const parent = kind === "session" ? undefined : link?.address;
+			if (prompt && !link) throw new Error("Launching with a prompt requires a connected Pi inbox.");
 			const source = rexReply(check.stdout);
 			const { session: rexSession, split: target, resizes } = background
 				? backgroundPlan(source, pane) : planLaunch(source, pane, request.placement === "tab");
@@ -242,19 +242,20 @@ export default function splitExtension(pi: ExtensionAPI): void {
 				if (!childFile || !existsSync(childFile)) throw new Error("Pi could not persist the forked conversation.");
 			}
 			if (childFile) command.push("--session", childFile);
-			// Even after --, Pi treats @ as a file and / as an extension command.
-			if (prompt) command.push("--", background && /^\s*[@/!]/.test(prompt) ? `Task: ${prompt}` : prompt);
 			// Bare --env PATH copies the Rex subprocess environment, which can include
 			// repeated shell paths. Bound nested launches while keeping lookup order.
 			const path = process.env.PATH;
 			const searchPath = path === undefined ? undefined : [...new Set(path.split(delimiter))].join(delimiter);
-			const marker = background ? randomUUID() : undefined;
-			const title = marker ? shortName(backgroundName(marker, prompt ?? ""))
+			// The marker is advertised for discovery; the ticket is never advertised.
+			const marker = prompt ? randomUUID() : undefined;
+			const ticket = prompt ? randomUUID() : undefined;
+			const title = background && marker ? shortName(backgroundName(marker, prompt))
 				: request.kind === "fresh" && request.title ? shortName(request.title) : undefined;
-			const env = { PATH: searchPath, PI_AGENT_PARENT: parent, PI_AGENT_LAUNCH: marker,
-				PI_SESSION_TITLE: title, PI_SESSION_FORK: kind === "fork" ? "1" : undefined };
+			const env = { PATH: searchPath, PI_AGENT_PARENT: parent, PI_AGENT_LAUNCH: marker, PI_AGENT_TICKET: ticket,
+				PI_SESSION_TITLE: background && marker ? backgroundName(marker) : title,
+				PI_SESSION_FORK: kind === "fork" ? "1" : undefined };
 			const block = { flavor: "com.superlogical.terminal.shell", options: { cwd, shell: "none", command, env } };
-			const args = marker ? ["api", "call", "session.new_block", JSON.stringify({
+			const args = background ? ["api", "call", "session.new_block", JSON.stringify({
 				session_id: rexSession, idempotency_key: marker, ...block,
 			})] : target ? ["api", "call", "session.new_split", JSON.stringify({
 				session_id: rexSession, ...target, side: "after", focus: true,
@@ -274,12 +275,6 @@ export default function splitExtension(pi: ExtensionAPI): void {
 				ids[0] === pane || (!background && (target ? reply.anchor_id !== target.anchor_id : typeof reply.window_id !== "string"))) {
 				throw new Error("Could not confirm that the Rex block opened.");
 			}
-			if (marker && link && title) {
-				const [peer] = await link.peers(signal, { marker, block: ids[0] }).catch(() => []);
-				const name = title;
-				return { status: "launched", pane: ids[0], sessionFile: childFile, background: { name, recipient: peer?.to },
-					warning: peer ? undefined : `Rex created ${ids[0]} but Pi readiness is unconfirmed. Check Alt+W for ${name}. Do not retry automatically.` };
-			}
 			// Creation is confirmed. A resize failure must not turn it into a failed launch.
 			let warning: string | undefined;
 			for (const resize of resizes ?? []) {
@@ -290,6 +285,21 @@ export default function splitExtension(pi: ExtensionAPI): void {
 					warning = "Opened the pane but could not equalize sidebar heights.";
 					break;
 				}
+			}
+			if (prompt && marker && ticket && link) {
+				const block = ids[0];
+				const [peer] = await link.peers(signal, { marker, block }).catch(() => []);
+				const sent = peer && epoch === generation && active && !signal?.aborted
+					? await link.sendPrompt(peer.to, { ticket, message: prompt, title }, signal).catch(() => "uncertain")
+					: undefined;
+				if (sent !== "received") {
+					const reason = !peer ? "Pi readiness is unconfirmed" : sent === "uncertain"
+						? "prompt delivery is unconfirmed" : "the prompt was not accepted";
+					const where = background ? `Alt+W for ${backgroundName(marker)}` : "the new Pi";
+					warning = `Rex created ${block} but ${reason}. Check ${where}. Do not retry automatically.`;
+				}
+				const child = background && title ? { name: title, recipient: peer?.to } : undefined;
+				return { status: "launched", pane: block, sessionFile: childFile, background: child, warning };
 			}
 			// Return the actual outcome even if ownership changed during launch.
 			// UI callers below suppress notices in a replacement parent session.

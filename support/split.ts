@@ -18,8 +18,9 @@ export type SplitResult =
 type SplitLauncher = (request: SplitRequest, ctx: ExtensionContext) => Promise<SplitResult>;
 
 /** Use the same short name in the launcher notice and the Alt+W picker. */
-export function backgroundName(marker: string, assignment: string) {
-	return `Background ${marker.slice(0, 8)} · ${assignment}`;
+export function backgroundName(marker: string, assignment?: string) {
+	const label = `Background ${marker.slice(0, 8)}`;
+	return assignment ? `${label} · ${assignment}` : label;
 }
 
 /** @internal Synchronous service lookup on Pi's shared extension event bus. */
@@ -27,7 +28,8 @@ export const SPLIT_CHANNEL = "silicon-housekeeping:split";
 
 /**
  * Open a child beside Pi (default), in a new tab or detached in the same Rex session.
- * Background requires a fresh or forked conversation, a prompt and a live inbox.
+ * Background requires a fresh or forked conversation and a prompt. All prompts
+ * require a live inbox and are delivered once after the child registers.
  * `pane` is the new Rex block ID for all placements. Requires extensions/split.ts to be
  * loaded. Import this helper, not the extension factory; no launcher code or
  * module-global service state is copied into the caller.
@@ -45,8 +47,8 @@ export const SPLIT_CHANNEL = "silicon-housekeeping:split";
  * The child Pi owns subsequent writes to it. The active parent file is refused.
  *
  * No parent session switch, messages, editor changes, or UI notices occur here.
- * "launched" confirms the block. For background launches only, background.recipient confirms
- * the new Pi answered discovery; a warning means readiness is unknown. "refused" means no launch
+ * "launched" confirms the block, not model completion. A warning reports
+ * unconfirmed delivery or layout issues. "refused" means no launch
  * occurred, including busy, stale ownership, and a missing split extension.
  * "uncertain" means a launch may have occurred: do not retry automatically.
  * sessionFile identifies a retained child file when known; fresh has no known

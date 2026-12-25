@@ -4,7 +4,6 @@ import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { listPeers, receiveMail, requestBrief, sendMail, sendPrompt, takeParent } from "../support/agent-mail.ts";
 import { COMMUNICATION, EXPORT_CHANNEL, RECEIVED, type Communication, type InitialPrompt, type Reply } from "../support/communication.ts";
-
 import { NAME_HINT } from "../support/session-name.ts";
 
 function shortId(address: string) {
