@@ -5,6 +5,7 @@ assert(rex.call('client.keymap', {
   actions = {
     { name = action, title = title },
     { name = 'pi.describe', title = 'Describe Pi inbox ' .. rex.args.marker },
+    { name = 'pi.launch', title = 'Accept an initial Pi prompt' },
     { name = 'pi.merge.request', title = 'Prepare a Pi thread brief' },
   },
 }))
@@ -81,7 +82,9 @@ rex.on('client_perform_requested', function(_, event)
     end
     return
   end
-  if event.action ~= action then
+  local launch = event.action == 'pi.launch'
+  local principal = (event.requester or {}).principal or {}
+  if not launch and event.action ~= action then
     return
   end
 
@@ -90,11 +93,19 @@ rex.on('client_perform_requested', function(_, event)
   if
     type(args) == 'table'
     and type(args.message) == 'string'
-    and #args.message <= 16384
+    and #args.message <= (launch and 900000 or 16384)
+    and (not launch or (principal.transport == 'unix' and principal.uid == rex.args.uid and type(args.ticket) == 'string' and #args.ticket == 36))
     and type(args.registration) == 'string'
     and #args.registration == 36
   then
-    local reply = ask_pi({ id = event.call_id, registration = args.registration, message = args.message })
+    local frame = { id = event.call_id, registration = args.registration, message = args.message }
+    if launch then
+      frame.ticket = args.ticket
+      if type(args.title) == 'string' and #args.title <= 512 then
+        frame.title = args.title
+      end
+    end
+    local reply = ask_pi(frame)
     received = reply.received == true
   end
   -- A late reply can fail if the requester timed out. Never replay it.

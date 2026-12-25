@@ -1,4 +1,4 @@
-import { RECEIVED, type Reply } from "./communication.ts";
+import { RECEIVED, type Delivery, type InitialPrompt, type Reply } from "./communication.ts";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -9,9 +9,8 @@ const clientId = /^client:[\w-]+$/;
 const maxBytes = 16_384;
 const mergeTimeout = 300_000;
 // Leave space for Rex's envelope, including escaping by its JSON encoder.
-const maxBriefBytes = 900_000;
-// JSON can expand each control byte to a six-character Unicode escape.
-const maxFrame = 6 * maxBytes + 1024;
+const maxPayloadBytes = 900_000;
+const maxFrame = 1024 * 1024;
 
 interface Identity {
 	project: string;
@@ -58,17 +57,21 @@ export async function listPeers(self: string, signal?: AbortSignal, launch?: { m
 	return peers;
 }
 
+function fitsPayload(text: string) {
+	// Budget six bytes per HTML-sensitive character escaped by Rex's JSON encoder.
+	const encoded = JSON.stringify(text).replace(/[<>&\u2028\u2029]/g, "\\u0000");
+	return Buffer.byteLength(encoded) <= maxPayloadBytes;
+}
+
 function briefResponse(brief?: string) {
 	if (!brief) return { error: "Source busy or no brief produced. Nothing merged." };
-	// Budget six bytes per HTML-sensitive character escaped by Rex's JSON encoder.
-	const encoded = JSON.stringify(brief).replace(/[<>&\u2028\u2029]/g, "\\u0000");
-	if (Buffer.byteLength(encoded) > maxBriefBytes) return { error: "Brief too large for Rex. Nothing merged." };
+	if (!fitsPayload(brief)) return { error: "Brief too large for Rex. Nothing merged." };
 	return { brief };
 }
 
 /** A registration lives only as long as this session's Rex connection. */
 export function receiveMail(identity: () => Identity, enqueue: (message: string) => boolean, disconnected: () => void,
-	marker: string = randomUUID(), prepare?: (reply: Reply) => void) {
+	marker: string = randomUUID(), prepare?: (reply: Reply) => void, launch?: (prompt: InitialPrompt) => boolean) {
 	const registration = randomUUID();
 	const child = spawn("rex", ["--autostart=false", "do", "--all", "--fail-fast", helper, `marker=${marker}`, `uid=${process.getuid?.() ?? -1}`], {
 		stdio: ["pipe", "pipe", "ignore"],
@@ -129,6 +132,12 @@ export function receiveMail(identity: () => Identity, enqueue: (message: string)
 			return;
 		}
 		if (typeof message !== "string") return fail();
+		if (typeof frame.ticket === "string") {
+			const received = frame.registration === registration && !!launch && !!message.trim() && fitsPayload(message) &&
+				launch({ ticket: frame.ticket, message, title: typeof frame.title === "string" ? frame.title : undefined });
+			child.stdin.write(JSON.stringify({ id, received }) + "\n");
+			return;
+		}
 		const received = frame.registration === registration && Buffer.byteLength(message) <= maxBytes && enqueue(message);
 		child.stdin.write(JSON.stringify({ id, received }) + "\n");
 	}
@@ -175,19 +184,18 @@ export async function requestBrief(to: string, signal: AbortSignal) {
 	throw new Error(record(result) && typeof result.error === "string" ? label(result.error) : "Incomplete Rex transfer. Nothing merged.");
 }
 
-/** Only an acknowledgment from the addressed Rex client confirms enqueue. */
-export function sendMail(to: string, message: string, signal?: AbortSignal): Promise<string> {
+/** Only an acknowledgment from the addressed Rex client confirms delivery. */
+function deliver(to: string, action: "pi.receive" | "pi.launch", payload: { message: string } | InitialPrompt, signal?: AbortSignal): Promise<Delivery> {
 	if (!validAddress(to)) throw new Error("Use an exact recipient from agent_list.");
 	const [client, registration] = to.split("/");
-	if (!message.trim() || Buffer.byteLength(message) > maxBytes) throw new Error("Send 1–16384 bytes of nonblank text.");
 	signal?.throwIfAborted();
 	return new Promise((resolve) => {
-		const uncertain = "Delivery uncertain. Check the recipient inbox before resending. Do not retry automatically.";
+		const uncertain = "uncertain";
 		const child = execFile("rex", ["--autostart=false", "api", "call", "client.perform", "-"],
 			{ timeout: 6000, maxBuffer: 8192, signal }, (error, stdout, stderr) => {
 				if (error) {
 					const unavailable = /code=(?:not_found|client_unavailable)\b/.test(stderr);
-					return resolve(unavailable ? "Recipient is no longer available." : uncertain);
+					return resolve(unavailable ? "unavailable" : uncertain);
 				}
 				let reply: unknown;
 				try {
@@ -196,10 +204,27 @@ export function sendMail(to: string, message: string, signal?: AbortSignal): Pro
 					return resolve(uncertain);
 				}
 				if (!record(reply) || reply.performed_by !== client || !record(reply.result)) return resolve(uncertain);
-				if (reply.result.received === false) return resolve("Recipient refused delivery (stale address, invalid report or full inbox).");
-				resolve(reply.result.received === true ? RECEIVED : uncertain);
+				if (reply.result.received === false) return resolve("refused");
+				resolve(reply.result.received === true ? "received" : uncertain);
 			});
 		child.stdin?.on("error", () => resolve(uncertain));
-		child.stdin?.end(JSON.stringify({ client_id: client, action: "pi.receive", timeout_ms: 4000, args: { registration, message } }));
+		child.stdin?.end(JSON.stringify({ client_id: client, action, timeout_ms: 4000, args: { registration, ...payload } }));
 	});
+}
+
+/** A launch prompt has a one-use ticket, unlike reviewable inbox reports. */
+export function sendPrompt(to: string, prompt: InitialPrompt, signal?: AbortSignal): Promise<Delivery> {
+	if (!prompt.message.trim() || !fitsPayload(prompt.message)) return Promise.resolve("refused");
+	return deliver(to, "pi.launch", prompt, signal);
+}
+
+/** Ordinary mail and thread returns always wait for inbox review. */
+export async function sendMail(to: string, message: string, signal?: AbortSignal): Promise<string> {
+	if (!message.trim() || Buffer.byteLength(message) > maxBytes) throw new Error("Send 1–16384 bytes of nonblank text.");
+	switch (await deliver(to, "pi.receive", { message }, signal)) {
+		case "received": return RECEIVED;
+		case "refused": return "Recipient refused delivery (stale address, invalid report or full inbox).";
+		case "unavailable": return "Recipient is no longer available.";
+		case "uncertain": return "Delivery uncertain. Check the recipient inbox before resending. Do not retry automatically.";
+	}
 }

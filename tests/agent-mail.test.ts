@@ -1,3 +1,4 @@
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { fileURLToPath } from "node:url";
 import { createAgentSession, DefaultResourceLoader, type ExtensionAPI, type ExtensionUIContext, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { expect, onTestFinished, vi } from "vitest";
@@ -51,7 +52,7 @@ rexTest("Rex acknowledges only enqueue at the exact live Pi registration", async
 	}
 });
 
-rexTest("both Pis can reload while reports arrive at the original inbox", async () => {
+async function inboxFixture() {
 	await privateRex();
 	const cwd = process.env.HOME!;
 	vi.stubEnv("PI_CODING_AGENT_DIR", cwd);
@@ -64,12 +65,12 @@ rexTest("both Pis can reload while reports arrive at the original inbox", async 
 		let api: ExtensionAPI;
 		const loader = new DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager,
 			noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
-			additionalExtensionPaths: [fileURLToPath(new URL("../extensions/inbox.ts", import.meta.url))],
+			additionalExtensionPaths: ["inbox", "canvas"].map(name => fileURLToPath(new URL(`../extensions/${name}.ts`, import.meta.url))),
 			extensionFactories: [pi => { api = pi; }],
 		});
 		await loader.reload();
 		const { session } = await createAgentSession({ cwd, agentDir: cwd, sessionManager: manager, modelRuntime,
-			settingsManager, resourceLoader: loader });
+			settingsManager, resourceLoader: loader, model: modelRuntime.getModel("test", "local") });
 		onTestFinished(async () => {
 			await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 			session.dispose();
@@ -80,8 +81,13 @@ rexTest("both Pis can reload while reports arrive at the original inbox", async 
 		const link = () => communication(api, manager.getSessionId());
 		const address = () => link()?.address;
 		await vi.waitFor(() => expect(address()).toBeTruthy());
-		return { session, address, select, send: (text: string) => link()?.sendToLauncher(text) };
+		return { session, address, link, select, send: (text: string) => link()?.sendToLauncher(text) };
 	}
+	return { open, modelRuntime };
+}
+
+rexTest("both Pis can reload while reports arrive at the original inbox", async () => {
+	const { open } = await inboxFixture();
 	const parent = await open();
 	const original = parent.address()!;
 	const child = await open(original);
@@ -141,4 +147,47 @@ rexTest("disconnecting during generation ends the request without a partial resp
 	expect(await sendMail(source.address!, "Still here")).toBe(RECEIVED);
 	source.close();
 	await expect(result).rejects.toThrow("Source disconnected");
+});
+
+rexTest("only the launch ticket starts a literal prompt once; /threads return waits for review", async () => {
+	const { open, modelRuntime } = await inboxFixture();
+	const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+	modelRuntime.registerProvider("test", {
+		api: "openai-completions", baseUrl: "http://127.0.0.1:1", apiKey: "offline",
+		models: [{ id: "local", name: "Local", reasoning: false, input: ["text"], contextWindow: 100000, maxTokens: 2000, cost }],
+	});
+	const calls: string[] = [];
+	modelRuntime.streamSimple = (model, context) => {
+		calls.push(JSON.stringify(context.messages));
+		const stream = createAssistantMessageEventStream();
+		const reason = calls.length === 2 ? "toolUse" : "stop";
+		stream.push({ type: "done", reason, message: {
+			role: "assistant", api: model.api, provider: model.provider, model: model.id, stopReason: reason,
+			content: reason === "stop" ? [{ type: "text", text: "Ready" }] :
+				[{ type: "toolCall", id: "return", name: "handoff_thread", arguments: { brief: "Child recap" } }],
+			timestamp: Date.now(), usage: { ...cost, totalTokens: 0, cost: { ...cost, total: 0 } },
+		} });
+		return stream;
+	};
+	const parent = await open();
+	const marker = "a".repeat(36);
+	const ticket = "b".repeat(36);
+	vi.stubEnv("PI_AGENT_LAUNCH", marker);
+	vi.stubEnv("PI_AGENT_TICKET", ticket);
+	const child = await open(parent.address());
+	expect(process.env.PI_AGENT_TICKET).toBeUndefined();
+	const link = parent.link()!;
+	const [peer] = await link.peers(undefined, { marker, block: "block:test" });
+	const message = "/inbox " + "x".repeat(17000);
+	expect(await link.sendPrompt(peer.to, { ticket: marker, message })).toBe("refused");
+	expect(await link.sendPrompt(peer.to, { ticket, message })).toBe("received");
+	await vi.waitFor(() => expect(calls[0]).toContain(message));
+	expect(await link.sendPrompt(peer.to, { ticket, message })).toBe("refused");
+	await child.session.prompt("/threads return");
+	await vi.waitFor(() => expect(child.session.isStreaming).toBe(false));
+	// Two reports open the picker rather than entering the single-message viewer.
+	expect(await child.send("Follow-up")).toBe(RECEIVED);
+	await parent.session.prompt("/inbox");
+	expect(parent.select.mock.calls[0]?.[1]).toEqual(["1. Child recap", "2. Follow-up"]);
+	expect(calls).toHaveLength(2);
 });
