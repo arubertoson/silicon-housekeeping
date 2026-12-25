@@ -117,3 +117,17 @@ rexTest("a pending export leaves the inbox responsive and replies only to its ow
 	prepare.mock.calls[0][0](brief);
 	expect((await result) === brief).toBe(true);
 });
+
+rexTest("disconnecting during generation ends the request without a partial response", async () => {
+	await privateRex();
+	const prepare = vi.fn();
+	const source = receiveMail(() => ({ project: "test", conversation: "Source" }), () => true, vi.fn(), undefined, prepare);
+	onTestFinished(() => source.close());
+	await vi.waitFor(() => expect(source.address).toBeTruthy());
+	const result = requestBrief(source.address!, AbortSignal.timeout(4200));
+	await vi.waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+	// Let the source acknowledge the request before disconnecting mid-export.
+	expect(await sendMail(source.address!, "Still here")).toBe(RECEIVED);
+	source.close();
+	await expect(result).rejects.toThrow("Source disconnected");
+});

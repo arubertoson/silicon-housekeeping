@@ -25,7 +25,6 @@ export function backgroundName(marker: string, assignment: string) {
 /** @internal Synchronous service lookup on Pi's shared extension event bus. */
 export const SPLIT_CHANNEL = "silicon-housekeeping:split";
 
-
 /**
  * Open a child beside Pi (default), in a new tab or detached in the same Rex session.
  * Background requires a fresh or forked conversation, a prompt and a live inbox.

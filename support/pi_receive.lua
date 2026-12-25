@@ -1,11 +1,13 @@
 -- One Rex connection per Pi registration. Only this connection can reply.
 local action = 'pi.receive'
 local title = 'Receive Pi report ' .. rex.args.marker
-assert(rex.call('client.keymap', { actions = {
-  { name = action, title = title },
-  { name = 'pi.describe', title = 'Describe Pi inbox ' .. rex.args.marker },
-  { name = 'pi.merge.request', title = 'Prepare a Pi thread brief' },
-} }))
+assert(rex.call('client.keymap', {
+  actions = {
+    { name = action, title = title },
+    { name = 'pi.describe', title = 'Describe Pi inbox ' .. rex.args.marker },
+    { name = 'pi.merge.request', title = 'Prepare a Pi thread brief' },
+  },
+}))
 
 -- Match a fresh advertisement, not the invoking block or the last CLI client.
 local function identify()
@@ -36,12 +38,16 @@ end
 local function deliver(id, requester)
   local reply = ask_pi({ id = id, export_status = true })
   if reply.pending then
-    rex.after(0.25, function() deliver(id, requester) end)
+    rex.after(0.25, function()
+      deliver(id, requester)
+    end)
     return
   end
   -- The requester is a dedicated connection. Never redirect or retry.
   rex.call('client.perform', {
-    client_id = requester, action = 'pi.merge.response', timeout_ms = 3000,
+    client_id = requester,
+    action = 'pi.merge.response',
+    timeout_ms = 3000,
     args = { brief = reply.brief, error = reply.error },
   })
 end
@@ -54,17 +60,24 @@ rex.on('client_perform_requested', function(_, event)
     return
   end
   if event.action == 'pi.merge.request' then
-    local requester = event.requester
+    local requester = event.requester or {}
     local principal = requester.principal or {}
     local accepted = false
-    if principal.transport == 'unix' and principal.uid == rex.args.uid and type(event.args) == 'table'
-      and type(event.args.registration) == 'string' and #event.args.registration == 36 then
+    if
+      principal.transport == 'unix'
+      and principal.uid == rex.args.uid
+      and type(event.args) == 'table'
+      and type(event.args.registration) == 'string'
+      and #event.args.registration == 36
+    then
       local reply = ask_pi({ id = event.call_id, export = true, registration = event.args.registration })
       accepted = reply.accepted == true
     end
     rex.call('client.reply', { call_id = event.call_id, result = { accepted = accepted } })
     if accepted then
-      rex.after(0.25, function() deliver(event.call_id, requester.client_id) end)
+      rex.after(0.25, function()
+        deliver(event.call_id, requester.client_id)
+      end)
     end
     return
   end
@@ -74,8 +87,13 @@ rex.on('client_perform_requested', function(_, event)
 
   local args = event.args or {}
   local received = false
-  if type(args) == 'table' and type(args.message) == 'string' and #args.message <= 16384
-    and type(args.registration) == 'string' and #args.registration == 36 then
+  if
+    type(args) == 'table'
+    and type(args.message) == 'string'
+    and #args.message <= 16384
+    and type(args.registration) == 'string'
+    and #args.registration == 36
+  then
     local reply = ask_pi({ id = event.call_id, registration = args.registration, message = args.message })
     received = reply.received == true
   end

@@ -66,6 +66,7 @@ function connect(manager: Manager, project: string, parent?: string, marker?: st
 	});
 	return {
 		session, parent, bridge, reports, status,
+		protocol: 2,
 		get disconnected() { return disconnected; },
 		close: bridge.close,
 		bind(next?: ExtensionContext["ui"], bus?: ExtensionAPI["events"]) {
@@ -103,7 +104,8 @@ export default function inbox(pi: ExtensionAPI) {
 		const marker = process.env.PI_AGENT_LAUNCH;
 		delete process.env.PI_AGENT_LAUNCH;
 		const launch = parent && marker && /^[a-f0-9-]{36}$/.test(marker) ? marker : undefined;
-		if (!active || active.disconnected) {
+		// Replace a parked pre-merge Rex helper once on upgrade. Keep its reports.
+		if (!active || active.protocol !== 2 || active.disconnected) {
 			active?.close();
 			active = connect(manager, basename(ctx.cwd) || ctx.cwd, parent, launch, active?.reports);
 		}

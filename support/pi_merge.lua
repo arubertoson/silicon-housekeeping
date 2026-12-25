@@ -20,7 +20,9 @@ rex.on('client_perform_requested', function(_, event)
 end)
 
 local reply = rex.call('client.perform', {
-  client_id = source, action = 'pi.merge.request', timeout_ms = 3000,
+  client_id = source,
+  action = 'pi.merge.request',
+  timeout_ms = 3000,
   args = { registration = rex.args.registration },
 })
 if not reply or reply.performed_by ~= source or not reply.result or not reply.result.accepted then
@@ -30,7 +32,8 @@ end
 
 -- A vanished source cannot deliver, even if a new Pi starts in the same block.
 rex.every(2, function()
-  if not rex.call('client.inspect', { client_id = source }) then
+  local info = rex.call('client.inspect', { client_id = source })
+  if not info or info.client.connection_state ~= 'connected' then
     finish({ error = 'Source disconnected. Nothing merged.' })
   end
 end)

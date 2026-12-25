@@ -96,8 +96,11 @@ is uncertain, check `/inbox` before requesting another send.
 Run `/threads merge` in the destination Pi to pick a live source across
 projects, or `/threads merge <source>` with its exact conversation name or
 short registration ID. Both Pis need the canvas and inbox extensions loaded
-and must be idle. Rex discovers sessions; a private same-user Unix socket
-carries the brief separately from `/inbox`. The source runs a hidden model
+and must be idle. Rex handles discovery and the asynchronous request and
+reply (`pi.merge.request` and `pi.merge.response`). Only local requests
+from the same OS user can trigger an export. The reply goes directly to
+the requesting Rex client, not `/inbox`. Briefs over the encoded transfer
+budget (900,000 bytes) fail without a partial import. The source runs a hidden model
 turn without changing its canvas. The destination keeps the brief in context,
 consolidates clear overlaps, and shows the resulting list, conflicts and
 reasons for keeping similar threads separate. This is a one-time import,
