@@ -3,9 +3,7 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import { Text } from "@earendil-works/pi-tui";
 import { applyChanges, emptyCanvas, type Canvas } from "./canvas.ts";
-import { listPeers } from "./agent-mail.ts";
-import { EXPORT_CHANNEL, requestBrief, type Reply } from "./merge-channel.ts";
-import { parentAddress } from "./split.ts";
+import { communication, EXPORT_CHANNEL, type Reply } from "./communication.ts";
 
 const EXPORT = "export_threads";
 const IMPORT = "merge_threads";
@@ -171,12 +169,12 @@ Incoming rows from ${JSON.stringify(name)}: ${JSON.stringify(rows)}` }, { trigge
 	return async (query: string, ctx: ExtensionContext) => {
 		if (waiting || pending || running) return ctx.ui.notify("A merge is already in progress.", "warning");
 		const session = ctx.sessionManager.getSessionId();
-		const self = parentAddress(pi, session);
-		if (!self) return ctx.ui.notify("Rex inbox unavailable.", "warning");
+		const link = communication(pi, session);
+		if (!link) return ctx.ui.notify("Rex inbox unavailable.", "warning");
 		waiting = new AbortController();
 		const { signal } = waiting;
 		try {
-			const peers = (await listPeers(self, signal)).map(peer => ({ ...peer, short: peer.to.split("/")[1].slice(0, 8) }))
+			const peers = (await link.peers(signal))
 				.filter(peer => !query || [peer.conversation, peer.short, peer.to].includes(query));
 			if (!peers.length) return ctx.ui.notify("No matching live Pi. Use /threads merge to list sources.", "warning");
 			const labels = peers.map(({ project, conversation, short }, i) => `${i + 1}. ${short} · ${project} · ${conversation}`);
@@ -185,8 +183,8 @@ Incoming rows from ${JSON.stringify(name)}: ${JSON.stringify(rows)}` }, { trigge
 			const peer = peers[labels.indexOf(choice)];
 			const name = `${peer.project} · ${peer.conversation}`;
 			ctx.ui.notify(`Requesting threads from ${name}…`, "info");
-			const data = await requestBrief(peer.to, signal);
-			if (!signal.aborted && parentAddress(pi, session) === self) importBrief(name, data);
+			const data = await link.requestBrief(peer.to, signal);
+			if (!signal.aborted && communication(pi, session)?.address === link.address) importBrief(name, data);
 		} catch (error) {
 			if (!signal.aborted) ctx.ui.notify(error instanceof Error ? error.message : String(error), "warning");
 		} finally {

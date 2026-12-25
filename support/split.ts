@@ -25,16 +25,6 @@ export function backgroundName(marker: string, assignment: string) {
 /** @internal Synchronous service lookup on Pi's shared extension event bus. */
 export const SPLIT_CHANNEL = "silicon-housekeeping:split";
 
-/** @internal The inbox publishes only its live registration for the invoking session. */
-export const PARENT_CHANNEL = "silicon-housekeeping:parent-address";
-
-export function parentAddress(pi: ExtensionAPI, sessionId: string): string | undefined {
-	let address: string | undefined;
-	pi.events.emit(PARENT_CHANNEL, (owner: string, value: string) => {
-		if (owner === sessionId) address = value;
-	});
-	return address;
-}
 
 /**
  * Open a child beside Pi (default), in a new tab or detached in the same Rex session.

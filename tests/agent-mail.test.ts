@@ -1,8 +1,8 @@
 import { fileURLToPath } from "node:url";
 import { createAgentSession, DefaultResourceLoader, type ExtensionAPI, type ExtensionUIContext, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { expect, onTestFinished, vi } from "vitest";
-import { listPeers, RECEIVED, receiveMail, requestBrief, sendMail, sendToLauncher, takeParent, type Reply } from "../support/agent-mail.ts";
-import { parentAddress } from "../support/split.ts";
+import { listPeers, receiveMail, requestBrief, sendMail, takeParent } from "../support/agent-mail.ts";
+import { communication, RECEIVED, type Reply } from "../support/communication.ts";
 import { privateRex, rexTest } from "./private-rex.ts";
 
 rexTest("Rex acknowledges only enqueue at the exact live Pi registration", async () => {
@@ -77,9 +77,10 @@ rexTest("both Pis can reload while reports arrive at the original inbox", async 
 		const select = vi.fn();
 		const ui: Partial<ExtensionUIContext> = { select, notify: vi.fn(), setStatus: vi.fn() };
 		await session.bindExtensions({ mode: "tui", uiContext: ui as ExtensionUIContext });
-		const address = () => parentAddress(api, manager.getSessionId());
+		const link = () => communication(api, manager.getSessionId());
+		const address = () => link()?.address;
 		await vi.waitFor(() => expect(address()).toBeTruthy());
-		return { session, address, select, send: (text: string) => sendToLauncher(api, manager.getSessionId(), text) };
+		return { session, address, select, send: (text: string) => link()?.sendToLauncher(text) };
 	}
 	const parent = await open();
 	const original = parent.address()!;

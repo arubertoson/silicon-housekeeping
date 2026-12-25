@@ -7,7 +7,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import splitExtension from "../extensions/split.ts";
-import { PARENT_CHANNEL } from "../support/split.ts";
+import { COMMUNICATION } from "../support/communication.ts";
+import { listPeers } from "../support/agent-mail.ts";
 import { SUBAGENT_OWNER } from "../support/subagent-session.ts";
 
 const cleanup: (() => void)[] = [];
@@ -83,8 +84,9 @@ if (args[1] === "window" && args[2] === "inspect") {
 		cwd, agentDir: root, settingsManager,
 		noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
 		extensionFactories: [splitExtension, (pi) => {
-			pi.events.on(PARENT_CHANNEL, receive => {
-				if (typeof receive === "function") receive(manager.getSessionId(), "client:source/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+			pi.events.on(COMMUNICATION, receive => {
+				const address = "client:source/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+				if (typeof receive === "function") receive(manager.getSessionId(), { address, peers: listPeers.bind(null, address) });
 			});
 		}],
 	});

@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { RECEIVED, sendToLauncher } from "./agent-mail.ts";
+import { communication, RECEIVED } from "./communication.ts";
 import type { Canvas } from "./canvas.ts";
 import { requestSplit } from "./split.ts";
 
@@ -57,7 +57,7 @@ export function registerHandoff(pi: ExtensionAPI, current: () => Canvas | undefi
 			const { thread, session } = request;
 			if (thread === "return") {
 				const report = brief.trim();
-				const status = await sendToLauncher(pi, session, report, signal);
+				const status = await communication(pi, session)?.sendToLauncher(report, signal) ?? "No launching Pi address.";
 				if (preparing && !signal?.aborted && session === ctx.sessionManager.getSessionId()) {
 					if (status === RECEIVED) ctx.ui.notify("Report received in the launching Pi's /inbox.", "info");
 					else {

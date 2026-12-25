@@ -8,9 +8,9 @@ import { existsSync, statSync, unlinkSync } from "node:fs";
 import { basename, delimiter, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
-import { listPeers } from "../support/agent-mail.ts";
+import { communication } from "../support/communication.ts";
 import { planLaunch } from "../support/rex-sidebar.ts";
-import { backgroundName, parentAddress, SPLIT_CHANNEL, type Placement, type SplitDirection, type SplitRequest, type SplitResult } from "../support/split.ts";
+import { backgroundName, SPLIT_CHANNEL, type Placement, type SplitDirection, type SplitRequest, type SplitResult } from "../support/split.ts";
 import { shortName } from "../support/session-name.ts";
 import { assertResumable, completedSubagents } from "../support/subagent-session.ts";
 
@@ -211,7 +211,8 @@ export default function splitExtension(pi: ExtensionAPI): void {
 				throw new Error(check.stderr.trim() || "Cannot locate the invoking Rex block.");
 			}
 			signal?.throwIfAborted();
-			const parent = kind === "session" ? undefined : parentAddress(pi, sessionId);
+			const link = kind === "session" ? undefined : communication(pi, sessionId);
+			const parent = link?.address;
 			if (background && !parent) throw new Error("Background launch requires a connected Pi inbox.");
 			const source = rexReply(check.stdout);
 			const { session: rexSession, split: target, resizes } = background
@@ -273,8 +274,8 @@ export default function splitExtension(pi: ExtensionAPI): void {
 				ids[0] === pane || (!background && (target ? reply.anchor_id !== target.anchor_id : typeof reply.window_id !== "string"))) {
 				throw new Error("Could not confirm that the Rex block opened.");
 			}
-			if (marker && parent && title) {
-				const [peer] = await listPeers(parent, signal, { marker, block: ids[0] }).catch(() => []);
+			if (marker && link && title) {
+				const [peer] = await link.peers(signal, { marker, block: ids[0] }).catch(() => []);
 				const name = title;
 				return { status: "launched", pane: ids[0], sessionFile: childFile, background: { name, recipient: peer?.to },
 					warning: peer ? undefined : `Rex created ${ids[0]} but Pi readiness is unconfirmed. Check Alt+W for ${name}. Do not retry automatically.` };

@@ -2,9 +2,8 @@ import { basename } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { listPeers, RECEIVED, receiveMail, RETURN_CHANNEL, sendMail, takeParent } from "../support/agent-mail.ts";
-import { PARENT_CHANNEL } from "../support/split.ts";
-import { EXPORT_CHANNEL, serveBriefs, type Reply } from "../support/merge-channel.ts";
+import { listPeers, receiveMail, requestBrief, sendMail, takeParent } from "../support/agent-mail.ts";
+import { COMMUNICATION, EXPORT_CHANNEL, RECEIVED, type Communication, type Reply } from "../support/communication.ts";
 
 function shortId(address: string) {
 	return address.split("/")[1].slice(0, 8);
@@ -57,27 +56,18 @@ function connect(manager: Manager, project: string, parent?: string, marker?: st
 	}, () => {
 		disconnected = true;
 		ui?.notify("Rex inbox disconnected. New reports cannot arrive.", "warning");
-	}, marker);
-	let stopExports: (() => void) | undefined;
-	try {
-		stopExports = serveBriefs(bridge.registration, reply => {
-			let prepare: ((reply: Reply) => void) | undefined;
-			if (bridge.address && manager.getSessionId() === session) {
-				events?.emit(EXPORT_CHANNEL, (handler: typeof prepare) => { prepare = handler; });
-			}
-			if (prepare) prepare(reply);
-			else reply();
-		});
-	} catch {
-		// A missing private socket must not disable ordinary reports.
-	}
+	}, marker, reply => {
+		let prepare: ((reply: Reply) => void) | undefined;
+		if (bridge.address && manager.getSessionId() === session) {
+			events?.emit(EXPORT_CHANNEL, (handler: typeof prepare) => { prepare = handler; });
+		}
+		if (prepare) prepare(reply);
+		else reply();
+	});
 	return {
 		session, parent, bridge, reports, status,
 		get disconnected() { return disconnected; },
-		close() {
-			stopExports?.();
-			bridge.close();
-		},
+		close: bridge.close,
 		bind(next?: ExtensionContext["ui"], bus?: ExtensionAPI["events"]) {
 			events = bus;
 			ui = next;
@@ -159,11 +149,27 @@ export default function inbox(pi: ExtensionAPI) {
 		}, 60_000).unref();
 		reloading.set(manager, { inbox, expiry });
 	});
-	pi.events.on(RETURN_CHANNEL, receive => {
-		if (typeof receive === "function" && active?.parent) receive(active.session, active.parent);
-	});
-	pi.events.on(PARENT_CHANNEL, (receive) => {
-		if (typeof receive === "function" && active?.bridge.address) receive(active.session, active.bridge.address);
+	pi.events.on(COMMUNICATION, receive => {
+		const inbox = active;
+		const address = inbox?.bridge.address;
+		if (typeof receive !== "function" || !inbox || !address) return;
+		const service: Communication = {
+			address,
+			async peers(signal, launch) {
+				const peers = await listPeers(address, signal, launch);
+				return peers.map(peer => ({ ...peer, short: shortId(peer.to) }));
+			},
+			requestBrief,
+			async sendToLauncher(report, signal) {
+				if (!inbox.parent) return "No launching Pi address.";
+				try {
+					return await sendMail(inbox.parent, report, signal);
+				} catch (error) {
+					return error instanceof Error ? error.message : String(error);
+				}
+			},
+		};
+		receive(inbox.session, service);
 	});
 	pi.registerCommand("send", {
 		description: "Pick another Pi inbox on Rex: /send [message]",

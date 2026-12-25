@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { RECEIVED, type Reply } from "./communication.ts";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,6 @@ const maxBytes = 16_384;
 const mergeTimeout = 300_000;
 // Leave space for Rex's envelope, including escaping by its JSON encoder.
 const maxBriefBytes = 900_000;
-export type Reply = (brief?: string) => void;
 // JSON can expand each control byte to a six-character Unicode escape.
 const maxFrame = 6 * maxBytes + 1024;
 
@@ -146,7 +145,7 @@ export function receiveMail(identity: () => Identity, enqueue: (message: string)
 			buffer = buffer.slice(end + 1);
 		}
 	});
-	return { close, registration, get address() { return address; } };
+	return { close, get address() { return address; } };
 }
 
 /** Use a fresh requester connection so cancellation also invalidates the return route. */
@@ -163,24 +162,6 @@ export async function requestBrief(to: string, signal: AbortSignal) {
 	throw new Error(record(result) && typeof result.error === "string" ? label(result.error) : "Incomplete Rex transfer. Nothing merged.");
 }
 
-/** Launch-only return address, not the current Pi's own registration. */
-export const RETURN_CHANNEL = "silicon-housekeeping:launching-inbox";
-
-/** Send only to the launcher of this conversation, never a peer selected by name. */
-export async function sendToLauncher(pi: ExtensionAPI, session: string, report: string, signal?: AbortSignal) {
-	let parent: string | undefined;
-	pi.events.emit(RETURN_CHANNEL, (owner: string, address: string) => {
-		if (owner === session) parent = address;
-	});
-	if (!parent) return "No launching Pi address.";
-	try {
-		return await sendMail(parent, report, signal);
-	} catch (error) {
-		return error instanceof Error ? error.message : String(error);
-	}
-}
-
-export const RECEIVED = "Received in recipient inbox for review.";
 
 /** Only an acknowledgment from the addressed Rex client confirms enqueue. */
 export function sendMail(to: string, message: string, signal?: AbortSignal): Promise<string> {
