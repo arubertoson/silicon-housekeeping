@@ -4,6 +4,7 @@ import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { listPeers, RECEIVED, receiveMail, RETURN_CHANNEL, sendMail, takeParent } from "../support/agent-mail.ts";
 import { backgroundName, PARENT_CHANNEL } from "../support/split.ts";
+import { EXPORT_CHANNEL, serveBriefs, type Reply } from "../support/merge-channel.ts";
 
 function shortId(address: string) {
 	return address.split("/")[1].slice(0, 8);
@@ -40,6 +41,7 @@ type Manager = ExtensionContext["sessionManager"];
 function connect(manager: Manager, project: string, parent?: string, marker?: string, reports: string[] = []) {
 	const session = manager.getSessionId();
 	let ui: ExtensionContext["ui"] | undefined;
+	let events: ExtensionAPI["events"] | undefined;
 	let disconnected = false;
 	function status() {
 		ui?.setStatus("agent-inbox", reports.length ? `/inbox (${reports.length})` : undefined);
@@ -56,10 +58,28 @@ function connect(manager: Manager, project: string, parent?: string, marker?: st
 		disconnected = true;
 		ui?.notify("Rex inbox disconnected. New reports cannot arrive.", "warning");
 	}, marker);
+	let stopExports: (() => void) | undefined;
+	try {
+		stopExports = serveBriefs(bridge.registration, reply => {
+			let prepare: ((reply: Reply) => void) | undefined;
+			if (bridge.address && manager.getSessionId() === session) {
+				events?.emit(EXPORT_CHANNEL, (handler: typeof prepare) => { prepare = handler; });
+			}
+			if (prepare) prepare(reply);
+			else reply();
+		});
+	} catch {
+		// A missing private socket must not disable ordinary reports.
+	}
 	return {
 		session, parent, bridge, reports, status,
 		get disconnected() { return disconnected; },
-		bind(next?: ExtensionContext["ui"]) {
+		close() {
+			stopExports?.();
+			bridge.close();
+		},
+		bind(next?: ExtensionContext["ui"], bus?: ExtensionAPI["events"]) {
+			events = bus;
 			ui = next;
 			status();
 		},
@@ -87,7 +107,7 @@ export default function inbox(pi: ExtensionAPI) {
 			reloading.delete(manager);
 			clearTimeout(saved.expiry);
 			if (event.reason === "reload" && saved.inbox.session === manager.getSessionId()) active = saved.inbox;
-			else saved.inbox.bridge.close();
+			else saved.inbox.close();
 		}
 		const parent = event.reason === "startup" ? takeParent() : active?.parent;
 		const marker = process.env.PI_AGENT_LAUNCH;
@@ -95,9 +115,10 @@ export default function inbox(pi: ExtensionAPI) {
 		const launch = parent && marker && /^[a-f0-9-]{36}$/.test(marker) ? marker : undefined;
 		if (launch) pi.setSessionName(backgroundName(launch));
 		if (!active || active.disconnected) {
+			active?.close();
 			active = connect(manager, basename(ctx.cwd) || ctx.cwd, parent, launch, active?.reports);
 		}
-		active.bind(ctx.ui);
+		active.bind(ctx.ui, pi.events);
 		const local = active.bridge;
 		pi.registerTool({
 			name: "agent_list", label: "List Pi peers",
@@ -130,12 +151,12 @@ export default function inbox(pi: ExtensionAPI) {
 		active = undefined;
 		if (!inbox) return;
 		inbox.bind(undefined);
-		if (event.reason !== "reload") return inbox.bridge.close();
+		if (event.reason !== "reload") return inbox.close();
 		const manager = ctx.sessionManager;
 		// Bound the lifetime of an orphan if the extension is removed or fails to load.
 		const expiry = setTimeout(() => {
 			reloading.delete(manager);
-			inbox.bridge.close();
+			inbox.close();
 		}, 60_000).unref();
 		reloading.set(manager, { inbox, expiry });
 	});

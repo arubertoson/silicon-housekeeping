@@ -118,7 +118,7 @@ export function receiveMail(identity: () => Identity, enqueue: (message: string)
 			buffer = buffer.slice(end + 1);
 		}
 	});
-	return { close, get address() { return address; } };
+	return { close, registration, get address() { return address; } };
 }
 
 /** Launch-only return address, not the current Pi's own registration. */
