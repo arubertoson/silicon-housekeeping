@@ -15,6 +15,23 @@ import { watchFocus } from "../support/canvas-focus.ts";
 import { planLaunch } from "../support/rex-sidebar.ts";
 import { SPLIT_CHANNEL, type SplitRequest } from "../support/split.ts";
 import { privateRex, rexTest } from "./private-rex.ts";
+import { reconcile } from "../support/thread-merge.ts";
+
+it("keeps ambiguous thoughts separate and rejects incomplete or destructive imports", () => {
+	const local = applyChanges(emptyCanvas(), { add: ["Cache", "Old"], remove: [2], focus: 1 });
+	const brief = { threads: [
+		{ id: 1, title: "Cache", summary: "Storage limits", context: "Disk, not prompts" },
+		{ id: 3, title: "Prompt reuse", summary: "Use a baseline", context: "Snapshots break reuse" },
+	] };
+	const first = { row: 1, separate: "Disk limits, not #1 prompt reuse" };
+	const second = { row: 2, into: 1, summary: "Baseline", conflict: "Static vs sliding" };
+	expect(() => reconcile(local, brief, { decisions: [first, { ...second, into: 3 }] })).toThrow();
+	expect(() => reconcile(local, brief, { decisions: [first, first] })).toThrow();
+	const { canvas, report } = reconcile(local, brief, { decisions: [first, second] });
+	expect(canvas).toMatchObject({ focus: 1, threads: [{ id: 1, summary: "Baseline" }, { id: 3, summary: "Storage limits" }] });
+	expect(report).toContain(first.separate);
+	expect(report).toContain(second.conflict);
+});
 
 it("rejects a partial edit and preserves identity across merging and pruning", () => {
 	const initial = applyChanges(emptyCanvas(), { add: ["Navigation", "Maps", "Visibility"], focus: 2 });

@@ -71,7 +71,10 @@ export default function canvasExtension(pi: ExtensionAPI) {
 	});
 
 	const handoff = registerHandoff(pi, () => current);
-	registerMerge(pi, () => current);
+	registerMerge(pi, () => current, (canvas, ctx) => {
+		pi.appendEntry(CANVAS_ENTRY, canvas);
+		activate(canvas, ctx);
+	});
 	pi.registerCommand("threads", {
 		description: "Start or toggle threads (Alt+C). /threads handoff <id> opens a discussion; /threads return reports back. /threads sidebar opens the Rex view.",
 		getArgumentCompletions(prefix) {
