@@ -1,5 +1,8 @@
-import { expect, vi } from "vitest";
-import { listPeers, receiveMail, sendMail, takeParent } from "../support/agent-mail.ts";
+import { fileURLToPath } from "node:url";
+import { createAgentSession, DefaultResourceLoader, type ExtensionAPI, type ExtensionUIContext, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { expect, onTestFinished, vi } from "vitest";
+import { listPeers, RECEIVED, receiveMail, sendMail, sendToLauncher, takeParent } from "../support/agent-mail.ts";
+import { parentAddress } from "../support/split.ts";
 import { privateRex, rexTest } from "./private-rex.ts";
 
 rexTest("Rex acknowledges only enqueue at the exact live Pi registration", async () => {
@@ -46,4 +49,51 @@ rexTest("Rex acknowledges only enqueue at the exact live Pi registration", async
 	} finally {
 		for (const inbox of inboxes) inbox.close();
 	}
+});
+
+rexTest("both Pis can reload while reports arrive at the original inbox", async () => {
+	await privateRex();
+	const cwd = process.env.HOME!;
+	vi.stubEnv("PI_CODING_AGENT_DIR", cwd);
+	vi.stubEnv("REX_BLOCK", "block:test");
+	const modelRuntime = await ModelRuntime.create({ authPath: `${cwd}/auth.json`, modelsPath: null, refreshOnCreate: false });
+	async function open(parent?: string) {
+		vi.stubEnv("PI_AGENT_PARENT", parent);
+		const manager = SessionManager.inMemory(cwd);
+		const settingsManager = SettingsManager.inMemory();
+		let api: ExtensionAPI;
+		const loader = new DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager,
+			noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
+			additionalExtensionPaths: [fileURLToPath(new URL("../extensions/inbox.ts", import.meta.url))],
+			extensionFactories: [pi => { api = pi; }],
+		});
+		await loader.reload();
+		const { session } = await createAgentSession({ cwd, agentDir: cwd, sessionManager: manager, modelRuntime,
+			settingsManager, resourceLoader: loader });
+		onTestFinished(async () => {
+			await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+			session.dispose();
+		});
+		const select = vi.fn();
+		const ui: Partial<ExtensionUIContext> = { select, notify: vi.fn(), setStatus: vi.fn() };
+		await session.bindExtensions({ mode: "tui", uiContext: ui as ExtensionUIContext });
+		const address = () => parentAddress(api, manager.getSessionId());
+		await vi.waitFor(() => expect(address()).toBeTruthy());
+		return { session, address, select, send: (text: string) => sendToLauncher(api, manager.getSessionId(), text) };
+	}
+	const parent = await open();
+	const original = parent.address()!;
+	const child = await open(original);
+	expect(await child.send("before")).toBe(RECEIVED);
+	for (const text of ["during", "again"]) {
+		await child.session.reload();
+		await parent.session.reload({ beforeSessionStart: async () => {
+			expect(await child.send(text)).toBe(RECEIVED);
+		} });
+		expect(parent.address()).toBe(original);
+	}
+	await parent.session.prompt("/inbox");
+	expect(parent.select.mock.calls[0]?.[1]).toEqual(["1. before", "2. during", "3. again"]);
+	await parent.session.extensionRunner.emit({ type: "session_shutdown", reason: "new" });
+	expect(await child.send("stale")).not.toBe(RECEIVED);
 });

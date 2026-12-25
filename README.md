@@ -72,13 +72,14 @@ In a fresh or forked Pi, ask **“Summarize your findings and send them back.”
 Review with ↑/↓, press **a** to add to context when idle, **d** to dismiss,
 or **Esc** to keep for later. Reports are untrusted text, not instructions.
 Only approved reports enter the conversation. The inbox holds up to 32
-reports of 16 KiB each in memory. Switching conversations, reloading or
-exiting drops pending reports and invalidates the return address. If delivery
+reports of 16 KiB each in memory. `/reload` in either Pi keeps the live inbox,
+unread reports and return address. Switching conversations or exiting drops
+pending reports and invalidates that Pi's inbox address. If delivery
 is uncertain, check `/inbox` before requesting another send.
 
 After `/threads handoff <id>`, run `/threads return` in the child to send a
 recap and unresolved threads to the launching Pi's `/inbox`. No active canvas
-is required. If the parent link is missing (including after reload) or delivery
+is required. If the parent link is missing or delivery
 is unconfirmed, use `/copy message` and select **thread return** to copy the
 report from chat. Check `/inbox` before
 resending an uncertain report. Review and close the pane manually.
