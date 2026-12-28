@@ -5,6 +5,7 @@ import {
 	createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager,
 	type ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
+import { Check } from "typebox/value";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import splitExtension from "../extensions/split.ts";
 import { COMMUNICATION } from "../support/communication.ts";
@@ -231,14 +232,34 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		]);
 	});
 
-	it("keeps one detached fork without claiming readiness when another Pi answers", async () => {
-		const h = await harness();
-		h.manager.appendMessage({
+	function pendingLaunch(manager: SessionManager) {
+		manager.appendMessage({
 			role: "assistant", api: "openai-completions", provider: "split-test", model: "local", timestamp: 4, stopReason: "toolUse",
 			content: [{ type: "toolCall", id: "pending", name: "agent_launch", arguments: {} }],
 			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 		});
+	}
+
+	it.each(["split", "tab"])("agent_launch opens a %s without copying its pending call", async placement => {
+		const h = await harness("ready");
+		pendingLaunch(h.manager);
+		const runner = h.session.extensionRunner;
+		const tool = runner.getToolDefinition("agent_launch")!;
+		const args = { kind: "fork", prompt: "Check the branch" };
+		expect(Check(tool.parameters, args)).toBe(false);
+		const result = await tool.execute("pending", { ...args, placement }, undefined, undefined, runner.createContext());
+		expect(result.content).toEqual([{ type: "text", text: "Pi ready." }]);
+		const launch = h.calls()[1];
+		expect(launch).toContain(placement === "split" ? "session.new_split" : "run");
+		const command = placement === "split" ? JSON.parse(launch.at(-1)!).layout.block.options.command : launch;
+		const fork = SessionManager.open(command[command.lastIndexOf("--session") + 1]);
+		expect(fork.getBranch().findLast(entry => entry.type === "message")).toMatchObject({ message: { content: "Selected branch" } });
+	});
+
+	it("keeps one detached fork without claiming readiness when another Pi answers", async () => {
+		const h = await harness();
+		pendingLaunch(h.manager);
 		await h.session.prompt("/background fork /quit");
 		const launches = h.calls().filter(args => args[3] === "session.new_block");
 		expect(launches).toHaveLength(1);

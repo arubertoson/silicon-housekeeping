@@ -85,6 +85,11 @@ Append a prompt after `fresh`, `fork` or the JSON-quoted session path, e.g.
 `/tab fresh Investigate the failing tests`. Rex focuses the new terminal in
 the same project session. These conversations share files, not a worktree copy.
 
+When asked to launch Pi, the model should use `agent_launch` instead of
+running Pi or Rex through Bash. Supply `placement` (`split`, `tab` or
+`background`), `kind` (`fresh` or `fork`) and a nonblank `prompt`.
+Split and tab take focus; background leaves focus unchanged.
+
 For `/split`, `/tab`, `/background` and `/threads handoff`, Pi sends the
 initial prompt as literal text through Rex (`pi.launch`) after the intended
 child registers. The prompt is not a command-line argument. Launching with
@@ -145,8 +150,7 @@ Alt+W still shows native Pi activity and lets you visit a conversation.
 
 `/background fresh Investigate the failing tests and send findings to parent`
 starts an interactive Pi without taking focus. Use `/background fork <prompt>`
-to copy the current branch instead. Both share the checkout. The model can
-use `agent_launch` with `kind` (`fresh` or `fork`) and `prompt` when asked.
+to copy the current branch instead. Both share the checkout.
 Ask for a report in the prompt; completion alone sends nothing.
 
 **Pi ready** means the child accepted the prompt, not that the task succeeded.

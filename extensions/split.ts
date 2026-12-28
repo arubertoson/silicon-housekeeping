@@ -41,7 +41,7 @@ function invocation(): string[] {
 
 // A model-initiated fork can happen inside the tool call being copied. Keep
 // completed exchanges, but never give the child a dangling tool request.
-function backgroundLeaf(ctx: ExtensionContext) {
+function forkLeaf(ctx: ExtensionContext) {
 	const branch = ctx.sessionManager.getBranch();
 	const results = new Set<string>();
 	for (let i = branch.length - 1; i >= 0; i--) {
@@ -145,12 +145,18 @@ export default function splitExtension(pi: ExtensionAPI): void {
 		active = true;
 		if (ctx.mode !== "tui" || !process.env.REX_BLOCK) return;
 		pi.registerTool({
-			name: "agent_launch", label: "Launch background Pi",
-			description: "Only when asked, launch an independent interactive Pi in the background in this checkout. Fresh starts empty; fork copies the branch. Include an explicit request to send findings to parent if requested. No automatic report. Never repeat an uncertain launch.",
-			parameters: Type.Object({ kind: Type.Union([Type.Literal("fresh"), Type.Literal("fork")]), prompt: Type.String() }),
+			name: "agent_launch", label: "Launch Pi",
+			description: "Only when asked, launch an independent interactive Pi in this checkout. Split and tab take focus; background does not. Fresh starts empty; fork copies the branch. Ask the child to send findings to parent if requested. No automatic report. Never repeat an uncertain launch.",
+			promptSnippet: "Launch Pi in a split, tab, or background workspace",
+			promptGuidelines: ["When asked to launch Pi, use agent_launch instead of running pi or rex through Bash."],
+			parameters: Type.Object({
+				kind: Type.Union([Type.Literal("fresh"), Type.Literal("fork")]),
+				placement: Type.Union([Type.Literal("split"), Type.Literal("tab"), Type.Literal("background")]),
+				prompt: Type.String({ pattern: "\\S" }),
+			}),
 			executionMode: "sequential",
-			async execute(_id, { kind, prompt }, signal, _update, toolCtx) {
-				const result = await split({ kind, prompt, placement: "background" }, toolCtx, undefined, signal);
+			async execute(_id, { kind, prompt, placement }, signal, _update, toolCtx) {
+				const result = await split({ kind, prompt, placement }, toolCtx, undefined, signal);
 				const recipient = result.status === "launched" && result.background?.recipient;
 				const text = outcome(result, kind) + (recipient ? ` Inbox: ${recipient}` : "");
 				return { content: [{ type: "text", text }], details: result };
@@ -182,7 +188,7 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			if (background && (request.kind === "session" || !request.prompt?.trim())) {
 				throw new Error("Usage: /background fresh|fork <prompt>");
 			}
-			const leaf = background && request.kind === "fork" ? backgroundLeaf(ctx) : ctx.sessionManager.getLeafId();
+			const leaf = request.kind === "fork" ? forkLeaf(ctx) : undefined;
 			const cwd = ctx.cwd;
 			const kind = request.kind;
 			const prompt = request.prompt;
@@ -343,7 +349,8 @@ export default function splitExtension(pi: ExtensionAPI): void {
 
 	function outcome(result: SplitResult, kind: SplitRequest["kind"]) {
 		if (result.status === "launched") {
-			return result.warning ?? `Pi ready. Visit ${result.background?.name} with Alt+W.`;
+			if (result.warning) return result.warning;
+			return result.background ? `Pi ready. Visit ${result.background.name} with Alt+W.` : "Pi ready.";
 		}
 		const label = kind === "fork" ? "Fork" : "Session";
 		const retained = result.sessionFile && (kind === "fork" || result.status === "uncertain")
