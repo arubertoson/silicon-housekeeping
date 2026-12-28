@@ -5,14 +5,16 @@ description: Use when writing, reviewing, debugging, or migrating Python code. F
 
 # Python Development
 
+Before writing or modifying code, load `application-design` and
+`testing-styleguide` unless already loaded.
+
 Use this skill for Python implementation and review.
 
 ## Writing and reviewing code
 
 Read `references/style-guide.md` before writing or reviewing Python code. Apply
 its guidance alongside the conventions evident in the code being changed; local
-conventions take precedence. Use the application-design and testing-styleguide
-skills for their broader principles where relevant.
+conventions take precedence.
 
 ## Validating changes
 

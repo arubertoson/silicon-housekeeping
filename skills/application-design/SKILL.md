@@ -28,29 +28,25 @@ Architecture should reflect what the implementation has revealed.
 
 ## Model Data Explicitly
 
-Use descriptive data structures to make important concepts visible.
-
 * Give meaningful shape to requests, results, configuration, state, events, and
   other application concepts.
-* Prefer explicit data over loose dictionaries, positional tuples, implicit
-  state, or object graphs that hide meaning.
-* Prefer immutable data when mutation is not part of the concept.
+* Prefer explicit data over loose dictionaries, positional tuples, or object
+  graphs that hide meaning.
+* Keep state with its owner. Package-level state fits when the package owns a
+  single instance with a clear lifetime.
+* Update owned state in place when that makes the change easiest to follow.
 * Do not introduce a data type merely to wrap unrelated parameters.
 
 Data structures should explain the model, not merely carry values.
 
 ## Keep Execution Straightforward
 
-Prefer behavior that can be followed directly.
-
 * Prefer explicit calls and data flow over indirection.
 * Keep side effects and external interactions at clear boundaries.
 * Prefer composition over inheritance.
 * Do not introduce polymorphism solely to replace straightforward control flow.
-* Keep related decisions together when splitting them would obscure the behavior.
-
-The reader should be able to follow what the application does without
-reconstructing it across unnecessary layers.
+* Keep an operation readable from top to bottom. Extract a step when naming it
+  clarifies the operation, not just to shorten a procedure.
 
 ## Abstractions Must Earn Their Place
 

@@ -5,6 +5,9 @@ description: Use when writing, reviewing, debugging, or migrating Lua code. Foll
 
 # Lua Development
 
+Before writing or modifying code, load `application-design` and
+`testing-styleguide` unless already loaded.
+
 Prefer straightforward Lua with explicit dependencies, state ownership, and
 failure policy. Do not assume standalone Lua, LuaJIT, and embedded Lua hosts
 provide the same language features or libraries.
@@ -13,8 +16,7 @@ provide the same language features or libraries.
 
 Read `references/style-guide.md` completely before writing or reviewing Lua code.
 Existing project conventions take precedence over this guide. Formatting belongs
-to the project's StyLua configuration, not this skill. Use the application-design
-and testing-styleguide skills for their broader principles where relevant.
+to the project's StyLua configuration, not this skill.
 
 Identify the supported Lua versions, runtime or host, module layout, and tooling
 from repository instructions, configuration, and existing code. If the target is

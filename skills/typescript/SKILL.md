@@ -5,6 +5,9 @@ description: Use when writing, reviewing, debugging, or migrating TypeScript cod
 
 # TypeScript Development
 
+Before writing or modifying code, load `application-design` and
+`testing-styleguide` unless already loaded.
+
 Prefer readable TypeScript with precise data models, explicit ownership, and
 visible failure policy. Do not assume type checking establishes runtime support.
 
@@ -24,9 +27,8 @@ visible failure policy. Do not assume type checking establishes runtime support.
 4. Verify unfamiliar APIs and run the relevant existing checks as described
    below. Review runtime behavior and ownership, not just type correctness.
 
-Use the application-design and testing-styleguide skills for their broader
-principles where relevant. Consult the linked upstream guide for unresolved
-details, rather than loading it for every routine change.
+Consult the linked upstream guide for unresolved details, rather than loading
+it for every routine change.
 
 ## Checking runtime and library APIs
 

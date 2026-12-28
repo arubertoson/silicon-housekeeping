@@ -5,15 +5,16 @@ description: Use when writing, reviewing, debugging, or migrating Zig code. Foll
 
 # Zig Development
 
+Before writing or modifying code, load `application-design` and
+`testing-styleguide` unless already loaded.
+
 Use this skill for Zig implementation and review. Do not assume the newest Zig
 version is the one relevant to the code.
 
 ## Writing and reviewing code
 
 Read `references/style-guide.md` before writing or reviewing Zig code. Apply its
-guidance alongside the conventions evident in the code being changed. Use the
-application-design and testing-styleguide skills for their broader principles
-where relevant.
+guidance alongside the conventions evident in the code being changed.
 
 ## Using the standard library
 

@@ -74,10 +74,8 @@ or phases N to M). If one is missing, stay in design mode. Do not guess.
 
 Goal: build what is decided, without stops between phases.
 
-Before the first phase, load the guideline skills that apply: the language
-skill for the files you change (`python`, `typescript`, `zig`,
-`lua`), `testing-styleguide`, and `application-design` for structural work.
-Follow them for every phase.
+Before implementation, load the relevant language skills, `application-design`,
+and `testing-styleguide` unless already loaded. Follow them for every phase.
 
 For each phase:
 
