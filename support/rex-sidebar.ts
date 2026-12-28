@@ -53,7 +53,7 @@ interface Resize {
 const incompatible = "This tab isn't a full-height primary with a right sidebar. Close extra panes or use /tab.";
 
 // Closing a pane can leave unequal heights. Correct only the affected sidebar
-// borders on the next launch, never the primary's width or a floating layer.
+// borders on the next launch, never the primary's width or another layer.
 function stack(node: Node, resizes: Resize[]): string[] {
 	if (!("direction" in node)) return [node.id];
 	if (node.direction !== "vertical") throw new Error(incompatible);
@@ -72,11 +72,14 @@ function inspectLayout(window: Record<string, unknown>, pane: string) {
 	if (typeof session !== "string" || !/^session:[\w-]+$/.test(session) || !Array.isArray(layers)) {
 		throw new Error("Cannot verify the invoking Rex window.");
 	}
-	const tiled = layers.find((layer) => isRecord(layer) && layer.kind === "tiled");
-	const blocks = new Set<string>();
-	const root = parseLayout(tiled?.layout, blocks);
-	if (!blocks.has(pane)) throw new Error("Cannot find the invoking Rex block in the tiled layout.");
-	return { session, root };
+	// A visited background workspace has its own layout above the tiled panes.
+	for (const layer of layers) {
+		if (!isRecord(layer) || !layer.layout || layer.state === "minimized") continue;
+		const blocks = new Set<string>();
+		const root = parseLayout(layer.layout, blocks);
+		if (blocks.has(pane)) return { session, root };
+	}
+	throw new Error("Cannot find the invoking Rex block in a visible layout.");
 }
 
 export function planLaunch(window: Record<string, unknown>, pane: string, tab: boolean) {

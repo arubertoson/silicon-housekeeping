@@ -146,6 +146,7 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		});
 		const { command, env } = request.layout.block.options;
 		expect(command[0]).toBe(process.execPath);
+		expect(command.slice(2, 8)).toEqual(["--provider", "split-test", "--model", "local", "--thinking", "off"]);
 		const paths = env.PATH.split(":");
 		expect(paths[0]).toBe(join(h.root, "bin"));
 		expect(paths).toHaveLength(new Set(paths).size);
@@ -225,7 +226,9 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		await h.session.prompt("/tab");
 		const launch = h.calls()[1];
 		expect(launch.slice(0, 4)).toEqual(["--autostart=false", "run", "--session", "session:project"]);
-		expect(launch.slice(launch.indexOf("--") + 1)).toEqual([process.execPath, process.argv[1]]);
+		expect(launch.slice(launch.indexOf("--") + 1)).toEqual([
+			process.execPath, process.argv[1], "--provider", "split-test", "--model", "local", "--thinking", "off",
+		]);
 	});
 
 	it("keeps one detached fork without claiming readiness when another Pi answers", async () => {
@@ -309,7 +312,7 @@ describe("Rex conversations through Pi's real extension runtime", () => {
 		await h.session.prompt("/open");
 		expect(h.options).toEqual([["1. succeeded · Review"]]);
 		expect(h.calls().at(-1)?.[1]).toBe("run");
-		expect(h.calls().at(-1)?.slice(-2)).toEqual(["--session", sessionFile]);
+		expect(h.calls().at(-1)?.slice(-4)).toEqual([process.execPath, process.argv[1], "--session", sessionFile]);
 	});
 
 	it("excludes the current session from resume and cancels without launching", async () => {

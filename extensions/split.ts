@@ -199,6 +199,11 @@ export default function splitExtension(pi: ExtensionAPI): void {
 			opening = true;
 			locked = true;
 			const command = invocation();
+			// Snapshot the live selection before Rex inspection. Resumes use the saved selection.
+			if (kind !== "session") {
+				const model = ctx.model;
+				if (model) command.push("--provider", model.provider, "--model", model.id, "--thinking", pi.getThinkingLevel());
+			}
 			signal?.throwIfAborted();
 			const inspect = background ? ["block", "inspect", pane] : ["window", "inspect"];
 			const check = await pi.exec("rex", ["--autostart=false", ...inspect, "--json"], { timeout: 30_000 });

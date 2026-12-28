@@ -1,6 +1,7 @@
 {
   "lastChangelogVersion": "1.10.0",
   "defaultProvider": "openai-codex",
+  "defaultModel": "gpt-6.3-astra",
   "defaultTools": [
     "+codemode",
     "+zig-stdlib-search"
@@ -39,12 +40,13 @@
   "tuiMode": "fullscreen",
   "fullscreenScrollbar": "auto",
   "enabledModels": [
+    "openai-codex/gpt-6.3-astra",
     "openai-codex/gpt-6-luna",
     "openai-codex/gpt-6.1-sol"
   ],
   "collapseChangelog": true,
   "fullscreenExitOutput": "resume-hint",
-  "defaultThinkingLevel": "high",
+  "defaultThinkingLevel": "medium",
   "theme": "dark",
   "markdown": {
     "mermaid": "streaming"

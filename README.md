@@ -77,6 +77,10 @@ with ↑/↓ and a split or tab with ←/→. Enter opens it; Esc cancels.
 | `/split fork` or Alt+Shift+O | `/tab fork` or Alt+Shift+T | Independent copy of the current branch |
 | `/split session "path"` | `/tab session "path"` | Resume a saved Pi session in place |
 
+Fresh and forked conversations inherit the parent's provider, model and
+thinking level at launch, including in the background. Resuming a session
+uses its own saved selection instead.
+
 Append a prompt after `fresh`, `fork` or the JSON-quoted session path, e.g.
 `/tab fresh Investigate the failing tests`. Rex focuses the new terminal in
 the same project session. These conversations share files, not a worktree copy.
@@ -91,8 +95,10 @@ trying again. Ordinary messages and `/threads return` still require review.
 In a fresh or forked Pi, ask **“Summarize your findings and send them back.”**
 `agent_send(to: "parent", message)` puts a report in the launching Pi's
 `/inbox` without starting a turn, changing a draft or closing the child.
-Review with ↑/↓, press **a** to add to context when idle, **d** to dismiss,
-or **Esc** to keep for later. Reports are untrusted text, not instructions.
+In `/inbox`, select with ↑/↓, press **Enter** to read or **d** to delete.
+Press **D** or run `/inbox clear` to delete all listed reports after confirmation.
+While reading, press **a** to add to context when idle or **d** to delete.
+**Esc** closes without deleting. Reports are untrusted text, not instructions.
 Only approved reports enter the conversation. The inbox holds up to 32
 reports of 16 KiB each in memory. `/reload` in either Pi keeps the live inbox,
 unread reports and return address. Switching conversations or exiting drops
@@ -145,8 +151,10 @@ Ask for a report in the prompt; completion alone sends nothing.
 
 **Pi ready** means the child accepted the prompt, not that the task succeeded.
 If launch or readiness is uncertain, check Alt+W before launching again.
-Find **Background <id> · assignment** there, press Enter to visit and Alt+A to return
-and hide it. Reports arrive in `/inbox`. Reporting and closing the launching
+Find **Background <id> · assignment** there and press Enter to visit.
+Alt+O splits inside the visited workspace, leaving the foreground layout alone.
+Alt+A returns and hides the whole workspace. Revisit with Alt+W to restore its panes.
+Reports arrive in `/inbox`. Reporting and closing the launching
 Pi both leave the child running; closing the launcher invalidates its inbox.
 
 To move an **already running** Pi into the background, press Alt+H or type `/hide`.

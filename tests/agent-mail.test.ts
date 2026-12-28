@@ -1,3 +1,4 @@
+import { getKeybindings } from "@earendil-works/pi-tui";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { fileURLToPath } from "node:url";
 import { createAgentSession, DefaultResourceLoader, type ExtensionAPI, type ExtensionUIContext, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -75,16 +76,44 @@ async function inboxFixture() {
 			await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 			session.dispose();
 		});
-		const select = vi.fn();
-		const ui: Partial<ExtensionUIContext> = { select, notify: vi.fn(), setStatus: vi.fn() };
+		const inputs: string[][] = [];
+		const screens: string[][] = [];
+		const confirm = vi.fn();
+		const custom: ExtensionUIContext["custom"] = factory => new Promise(resolve => {
+			const component = factory({ terminal: { rows: 24 }, requestRender() {} } as Parameters<typeof factory>[0],
+				{ fg: (_color, text) => text } as Parameters<typeof factory>[1], getKeybindings() as Parameters<typeof factory>[2], resolve);
+			if (component instanceof Promise) throw new Error("Expected synchronous inbox component");
+			screens.push(component.render(100).map(line => line.replace(/^[› ]+/, "")));
+			for (const key of inputs.shift() ?? ["\x1b"]) component.handleInput?.(key);
+		});
+		const ui: Partial<ExtensionUIContext> = { custom, confirm, notify: vi.fn(), setStatus: vi.fn() };
 		await session.bindExtensions({ mode: "tui", uiContext: ui as ExtensionUIContext });
 		const link = () => communication(api, manager.getSessionId());
 		const address = () => link()?.address;
 		await vi.waitFor(() => expect(address()).toBeTruthy());
-		return { session, address, link, select, send: (text: string) => link()?.sendToLauncher(text) };
+		return { session, address, link, screens, inputs, confirm, send: (text: string) => link()?.sendToLauncher(text) };
 	}
 	return { open, modelRuntime };
 }
+
+rexTest("delete affects only the selection and clear preserves arrivals during confirmation", async () => {
+	const { open } = await inboxFixture();
+	const parent = await open();
+	const child = await open(parent.address());
+	await child.send("first");
+	await child.send("second");
+	parent.inputs.push(["\x1b[B", "d"], ["D"]);
+	parent.confirm.mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+		await child.send("new");
+		return true;
+	});
+	await parent.session.prompt("/inbox");
+	expect(parent.screens.at(-1)?.slice(1, -1)).toEqual(["1. first"]);
+	await parent.session.prompt("/inbox clear");
+	await parent.session.prompt("/inbox");
+	expect(parent.screens.at(-1)?.slice(1, -1)).toEqual(["1. new"]);
+	expect(parent.session.messages).toEqual([]);
+});
 
 rexTest("both Pis can reload while reports arrive at the original inbox", async () => {
 	const { open } = await inboxFixture();
@@ -110,7 +139,7 @@ rexTest("both Pis can reload while reports arrive at the original inbox", async 
 	expect(parent.address()).not.toBe(original);
 	expect(await child.send("old address")).not.toBe(RECEIVED);
 	await parent.session.prompt("/inbox");
-	expect(parent.select.mock.calls[0]?.[1]).toEqual(["1. before", "2. during", "3. again"]);
+	expect(parent.screens[0].slice(1, -1)).toEqual(["1. before", "2. during", "3. again"]);
 	const upgraded = parent.address()!;
 	await parent.session.extensionRunner.emit({ type: "session_shutdown", reason: "new" });
 	expect(await sendMail(upgraded, "stale")).not.toBe(RECEIVED);
@@ -188,6 +217,6 @@ rexTest("only the launch ticket starts a literal prompt once; /threads return wa
 	// Two reports open the picker rather than entering the single-message viewer.
 	expect(await child.send("Follow-up")).toBe(RECEIVED);
 	await parent.session.prompt("/inbox");
-	expect(parent.select.mock.calls[0]?.[1]).toEqual(["1. Child recap", "2. Follow-up"]);
+	expect(parent.screens[0].slice(1, -1)).toEqual(["1. Child recap", "2. Follow-up"]);
 	expect(calls).toHaveLength(2);
 });
